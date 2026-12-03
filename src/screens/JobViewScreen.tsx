@@ -46,9 +46,6 @@ export const JobViewScreen: React.FC<JobViewScreenProps> = ({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  // View Mode: clean mobile Cards OR horizontal Spreadsheet Grid (same columns as web)
-  const [viewMode, setViewMode] = useState<'cards' | 'grid'>('cards');
-
   // Filters (independent reset matching JobViewPage.tsx)
   const [search, setSearch] = useState('');
   const [jobTypeFilter, setJobTypeFilter] = useState('All');
@@ -326,7 +323,7 @@ export const JobViewScreen: React.FC<JobViewScreenProps> = ({
   const activeEmpLabel =
     employeeOptions.find((e) => e.value === employeeFilter)?.label || 'All Employees';
 
-  const renderJobCard = ({ item: job, index }: { item: any; index: number }) => {
+  const renderJobCard = ({ item: job }: { item: any }) => {
     const clientName = job.companyName || job.clientId?.businessName || job.clientId?.name || 'Client';
     const pan = job.clientId?.pan || '';
     const works = getJobWorks(job);
@@ -351,19 +348,20 @@ export const JobViewScreen: React.FC<JobViewScreenProps> = ({
     });
     const visibleEmps = sortedEmps.slice(0, 2);
     const extraCount = Math.max(0, sortedEmps.length - 2);
+    const visibleWorks = works.slice(0, 3);
+    const extraWorksCount = Math.max(0, works.length - visibleWorks.length);
+    const shortDueDate = primaryDue
+      ? formatDate(primaryDue).replace(/,?\s+\d{4}$/, '')
+      : 'Set date';
 
     return (
       <View style={[styles.jobCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        {/* Top Row: # + Job Code + Status */}
+        {/* Job code and status */}
         <View style={styles.cardTop}>
           <View style={styles.codeGroup}>
-            <Text style={[styles.rowNum, { color: colors.textMuted }]}>#{index + 1}</Text>
             <View style={[styles.codePill, { backgroundColor: colors.bg, borderColor: colors.border }]}>
               <Text style={[styles.codePillText, { color: colors.textPrimary }]}>{job.jobCode}</Text>
             </View>
-            {!!job.period && (
-              <Text style={[styles.periodText, { color: colors.textMuted }]}>{job.period}</Text>
-            )}
           </View>
           <StatusBadge label={live.label} tone={live.tone} compact />
         </View>
@@ -392,16 +390,16 @@ export const JobViewScreen: React.FC<JobViewScreenProps> = ({
         {/* Work & Tax Badges */}
         <View style={styles.worksSection}>
           {works.length > 0 ? (
-            works.map((w: any, wIdx: number) => {
+            visibleWorks.map((w: any, wIdx: number) => {
               const tax = w?.taxId && typeof w.taxId === 'object' ? w.taxId : null;
               return (
                 <View key={w?._id || wIdx} style={styles.workLine}>
-                  <Text style={[styles.workName, { color: colors.textPrimary }]}>
+                  <Text numberOfLines={1} style={[styles.workName, { color: colors.textPrimary }]}>
                     {w?.workName || 'Work'}
                   </Text>
                   {!!tax?.taxName && <StatusBadge label={tax.taxName} tone="blue" compact />}
                   {!!tax?.applicableFinancialYear && (
-                    <Text style={[styles.fyText, { color: colors.textMuted }]}>
+                    <Text numberOfLines={1} style={[styles.fyText, { color: colors.textMuted }]}>
                       FY {tax.applicableFinancialYear}
                     </Text>
                   )}
@@ -411,6 +409,11 @@ export const JobViewScreen: React.FC<JobViewScreenProps> = ({
           ) : (
             <Text style={[styles.workName, { color: colors.textPrimary }]}>
               {job.jobTitle || '-'}
+            </Text>
+          )}
+          {extraWorksCount > 0 && (
+            <Text style={[styles.moreWorksText, { color: colors.brand }]}>
+              +{extraWorksCount} more {extraWorksCount === 1 ? 'work' : 'works'}
             </Text>
           )}
         </View>
@@ -444,15 +447,15 @@ export const JobViewScreen: React.FC<JobViewScreenProps> = ({
           </View>
         )}
 
-        {/* 4 Quick Action Buttons matching Web Spreadsheet Columns */}
+        {/* Compact job actions */}
         <View style={[styles.actionGrid, { borderTopColor: colors.border }]}>
           <TouchableOpacity
             onPress={() => openModal(job, 'dates')}
-            style={[styles.actionTile, { backgroundColor: colors.bg, borderColor: colors.border }]}
+            style={[styles.actionTile, { backgroundColor: colors.brandSoft, borderColor: colors.border }]}
           >
-            <Ionicons name="calendar-outline" size={14} color={colors.brand} />
+            <Ionicons name="calendar-outline" size={16} color={colors.brand} />
             <Text numberOfLines={1} style={[styles.actionTileText, { color: colors.textPrimary }]}>
-              {primaryDue ? formatDate(primaryDue) : 'Dates'}
+              {shortDueDate}
             </Text>
           </TouchableOpacity>
 
@@ -460,9 +463,9 @@ export const JobViewScreen: React.FC<JobViewScreenProps> = ({
             onPress={() => openModal(job, 'docs')}
             style={[styles.actionTile, { backgroundColor: colors.bg, borderColor: colors.border }]}
           >
-            <Ionicons name="document-text-outline" size={14} color={colors.indigo} />
+            <Ionicons name="document-text-outline" size={16} color={colors.indigo} />
             <Text numberOfLines={1} style={[styles.actionTileText, { color: colors.textPrimary }]}>
-              {docs.length} {docs.length === 1 ? 'Doc' : 'Docs'}
+              {docs.length} {docs.length === 1 ? 'doc' : 'docs'}
             </Text>
           </TouchableOpacity>
 
@@ -470,9 +473,9 @@ export const JobViewScreen: React.FC<JobViewScreenProps> = ({
             onPress={() => openModal(job, 'team')}
             style={[styles.actionTile, { backgroundColor: colors.bg, borderColor: colors.border }]}
           >
-            <Ionicons name="people-outline" size={14} color={colors.amber} />
+            <Ionicons name="people-outline" size={16} color={colors.amber} />
             <Text numberOfLines={1} style={[styles.actionTileText, { color: colors.textPrimary }]}>
-              {emps.length > 0 ? `Team (${emps.length})` : 'Unassigned'}
+              {emps.length > 0 ? `Team · ${emps.length}` : 'No team'}
             </Text>
           </TouchableOpacity>
 
@@ -480,7 +483,7 @@ export const JobViewScreen: React.FC<JobViewScreenProps> = ({
             onPress={() => openModal(job, 'submission')}
             style={[styles.actionTile, { backgroundColor: colors.bg, borderColor: colors.border }]}
           >
-            <Ionicons name="clipboard-outline" size={14} color={colors.emerald} />
+            <Ionicons name="clipboard-outline" size={16} color={colors.emerald} />
             <Text numberOfLines={1} style={[styles.actionTileText, { color: colors.textPrimary }]}>
               Info
             </Text>
@@ -490,119 +493,11 @@ export const JobViewScreen: React.FC<JobViewScreenProps> = ({
     );
   };
 
-  const renderSpreadsheetGrid = () => (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadJobs(true)} />}
-    >
-      <View style={styles.tableWrap}>
-        <View style={[styles.tableHeader, { backgroundColor: colors.cardSecondary, borderColor: colors.border }]}>
-          <Text style={[styles.th, { width: 42, color: colors.textSecondary }]}>#</Text>
-          <Text style={[styles.th, { width: 120, color: colors.textSecondary }]}>Job Code</Text>
-          <Text style={[styles.th, { width: 175, color: colors.textSecondary }]}>Client</Text>
-          <Text style={[styles.th, { width: 210, color: colors.textSecondary }]}>Work &amp; Tax</Text>
-          <Text style={[styles.th, { width: 125, color: colors.textSecondary }]}>Dates</Text>
-          <Text style={[styles.th, { width: 105, color: colors.textSecondary }]}>Docs</Text>
-          <Text style={[styles.th, { width: 170, color: colors.textSecondary }]}>Team &amp; Transfers</Text>
-          <Text style={[styles.th, { width: 175, color: colors.textSecondary }]}>Status &amp; Info</Text>
-        </View>
-
-        <FlatList
-          data={filteredJobs}
-          keyExtractor={(item) => item._id}
-          ListEmptyComponent={
-            <Text style={[styles.emptyGridText, { color: colors.textMuted }]}>
-              No jobs match the current filters.
-            </Text>
-          }
-          renderItem={({ item: job, index }) => {
-            const clientName =
-              job.companyName || job.clientId?.businessName || job.clientId?.name || 'Client';
-            const works = getJobWorks(job);
-            const emps = getJobEmployees(job);
-            const docs = getJobDocuments(job);
-            const primaryDue = getPrimaryDueDate(job);
-            const live = getJobLiveStatus(job);
-
-            return (
-              <View
-                style={[
-                  styles.tableRow,
-                  {
-                    backgroundColor: index % 2 === 1 ? colors.bg : colors.card,
-                    borderBottomColor: colors.border,
-                  },
-                ]}
-              >
-                <Text style={[styles.td, { width: 42, color: colors.textMuted }]}>{index + 1}</Text>
-                <View style={[styles.tdCell, { width: 120 }]}>
-                  <Text style={[styles.tdBold, { color: colors.textPrimary }]}>{job.jobCode}</Text>
-                  {!!job.period && (
-                    <Text style={[styles.tdMuted, { color: colors.textMuted }]}>{job.period}</Text>
-                  )}
-                </View>
-                <View style={[styles.tdCell, { width: 175 }]}>
-                  <Text numberOfLines={2} style={[styles.tdBold, { color: colors.textPrimary }]}>
-                    {clientName}
-                  </Text>
-                  {!!job.clientId?.pan && (
-                    <Text style={[styles.tdMuted, { color: colors.textMuted }]}>
-                      PAN: {job.clientId.pan}
-                    </Text>
-                  )}
-                </View>
-                <View style={[styles.tdCell, { width: 210 }]}>
-                  {works.map((w: any, i: number) => (
-                    <Text key={i} numberOfLines={1} style={[styles.tdBold, { color: colors.textPrimary }]}>
-                      {w?.workName}
-                      {w?.taxId?.taxName ? ` (${w.taxId.taxName})` : ''}
-                    </Text>
-                  ))}
-                </View>
-                <TouchableOpacity
-                  onPress={() => openModal(job, 'dates')}
-                  style={[styles.tdCell, { width: 125 }]}
-                >
-                  <Text style={[styles.tdLink, { color: colors.brand }]}>
-                    {primaryDue ? formatDate(primaryDue) : 'View Dates'}
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => openModal(job, 'docs')}
-                  style={[styles.tdCell, { width: 105 }]}
-                >
-                  <Text style={[styles.tdLink, { color: colors.indigo }]}>
-                    {docs.length} {docs.length === 1 ? 'Doc' : 'Docs'}
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => openModal(job, 'team')}
-                  style={[styles.tdCell, { width: 170 }]}
-                >
-                  <Text numberOfLines={2} style={[styles.tdLink, { color: colors.textPrimary }]}>
-                    {emps.length > 0 ? emps.map((e) => e.name).join(', ') : 'Unassigned'}
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => openModal(job, 'submission')}
-                  style={[styles.tdCell, { width: 175 }]}
-                >
-                  <StatusBadge label={live.label} tone={live.tone} compact />
-                </TouchableOpacity>
-              </View>
-            );
-          }}
-        />
-      </View>
-    </ScrollView>
-  );
-
   return (
     <View style={[styles.screen, { backgroundColor: colors.bg }]}>
       <AppHeader title="Job View" subtitle={`${filteredJobs.length} ${filteredJobs.length === 1 ? 'Job' : 'Jobs'} · Live Tracker`} />
 
-      {/* Top Toolbar: Search + View Mode + Export */}
+      {/* Top Toolbar: Search + Export */}
       <View style={[styles.toolbar, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
         <View style={styles.searchRow}>
           <View style={[styles.searchBox, { backgroundColor: colors.bg, borderColor: colors.border }]}>
@@ -620,17 +515,6 @@ export const JobViewScreen: React.FC<JobViewScreenProps> = ({
               </TouchableOpacity>
             )}
           </View>
-
-          <TouchableOpacity
-            onPress={() => setViewMode((m) => (m === 'cards' ? 'grid' : 'cards'))}
-            style={[styles.toolBtn, { backgroundColor: colors.bg, borderColor: colors.border }]}
-          >
-            <Ionicons
-              name={viewMode === 'cards' ? 'grid-outline' : 'albums-outline'}
-              size={18}
-              color={colors.brand}
-            />
-          </TouchableOpacity>
 
           <TouchableOpacity
             onPress={handleExportCsv}
@@ -751,8 +635,6 @@ export const JobViewScreen: React.FC<JobViewScreenProps> = ({
           <ActivityIndicator size="large" color={colors.brand} />
           <Text style={[styles.centerText, { color: colors.textMuted }]}>Loading Job View...</Text>
         </View>
-      ) : viewMode === 'grid' ? (
-        renderSpreadsheetGrid()
       ) : (
         <FlatList
           data={filteredJobs}
@@ -828,14 +710,6 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   searchInput: { flex: 1, fontSize: 13, padding: 0 },
-  toolBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 11,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   csvBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -859,10 +733,15 @@ const styles = StyleSheet.create({
   filterChipText: { fontSize: 12, fontWeight: '600' },
   listContent: { padding: 14, gap: 12, paddingBottom: 26 },
   jobCard: {
-    borderRadius: 18,
+    borderRadius: 16,
     borderWidth: 1,
-    padding: 14,
-    gap: 10,
+    padding: 12,
+    gap: 9,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 7,
+    elevation: 1,
   },
   cardTop: {
     flexDirection: 'row',
@@ -870,43 +749,43 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
-  codeGroup: { flexDirection: 'row', alignItems: 'center', gap: 7, flex: 1 },
-  rowNum: { fontSize: 11.5, fontWeight: '700' },
+  codeGroup: { flexDirection: 'row', alignItems: 'center', gap: 7, flex: 1, minWidth: 0 },
   codePill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 7,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
     borderWidth: 1,
   },
-  codePillText: { fontSize: 12, fontWeight: '800' },
-  periodText: { fontSize: 11.5 },
+  codePillText: { fontSize: 11.5, fontWeight: '800', letterSpacing: 0.2 },
   clientSection: { gap: 2 },
   clientTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  clientName: { fontSize: 15, fontWeight: '800', flex: 1 },
+  clientName: { fontSize: 16, fontWeight: '700', flex: 1 },
   panText: { fontSize: 11.5, fontWeight: '500' },
   worksSection: { gap: 4 },
-  workLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
-  workName: { fontSize: 13, fontWeight: '700' },
-  fyText: { fontSize: 11.5 },
+  workLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  workName: { fontSize: 12.5, fontWeight: '600', flex: 1, minWidth: 0 },
+  fyText: { fontSize: 10.5, flexShrink: 1 },
+  moreWorksText: { fontSize: 11, fontWeight: '700', paddingTop: 2 },
   teamRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   actionGrid: {
     flexDirection: 'row',
-    gap: 7,
-    paddingTop: 10,
+    gap: 6,
+    paddingTop: 9,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   actionTile: {
     flex: 1,
-    flexDirection: 'row',
+    minWidth: 0,
+    flexDirection: 'column',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
-    paddingVertical: 8,
-    paddingHorizontal: 6,
-    borderRadius: 10,
+    paddingVertical: 7,
+    paddingHorizontal: 3,
+    borderRadius: 11,
     borderWidth: 1,
   },
-  actionTileText: { fontSize: 11, fontWeight: '700' },
+  actionTileText: { fontSize: 10.5, fontWeight: '700' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 },
   centerText: { fontSize: 13 },
   emptyBox: {
@@ -918,25 +797,4 @@ const styles = StyleSheet.create({
     marginTop: 20,
   },
   emptyTitle: { fontSize: 15, fontWeight: '700' },
-  tableWrap: { flex: 1 },
-  tableHeader: {
-    flexDirection: 'row',
-    borderBottomWidth: 1,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-  },
-  th: { fontSize: 11, fontWeight: '800', textTransform: 'uppercase', paddingHorizontal: 6 },
-  tableRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    paddingVertical: 11,
-    paddingHorizontal: 8,
-  },
-  td: { fontSize: 11.5, paddingHorizontal: 6 },
-  tdCell: { paddingHorizontal: 6, gap: 2 },
-  tdBold: { fontSize: 12, fontWeight: '700' },
-  tdMuted: { fontSize: 10.5 },
-  tdLink: { fontSize: 12, fontWeight: '700' },
-  emptyGridText: { padding: 30, fontSize: 13 },
 });
