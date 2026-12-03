@@ -1,0 +1,1074 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import api from '../services/api';
+import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
+import {
+  ClientDocumentRecord,
+  ClientItem,
+  DocumentTypeOption,
+  isAdminRole,
+  LocalUploadAsset,
+} from '../types';
+import {
+  downloadAndOpenDocument,
+  formatDate,
+  formatFileSize,
+} from '../utils/fileHelper';
+import { AppHeader } from '../components/common/AppHeader';
+import { FilterPickerModal, PickerOption } from '../components/common/FilterPickerModal';
+import { StatusBadge } from '../components/common/StatusBadge';
+import { AddDocumentsModal } from '../components/documents/AddDocumentsModal';
+import {
+  DocTypeModal,
+  EditDocModal,
+  EmailRequestModal,
+  getClientDisplayName,
+  getDocDisplayName,
+  UploadDocFileModal,
+} from '../components/documents/DocumentActionModals';
+import { WhatsAppImportModal } from '../components/documents/WhatsAppImportModal';
+
+type WorkflowStage = 'All' | 'available' | 'pending_check' | 'ready_to_request' | 'requested';
+
+const getWorkflowState = (
+  doc: ClientDocumentRecord
+): 'available' | 'pending_check' | 'ready_to_request' | 'requested' => {
+  const isAvailable =
+    doc.availabilityStatus !== 'Not Available' && Boolean(doc.filename || doc.originalName);
+  if (isAvailable) return 'available';
+  if (doc.emailRequestedAt) return 'requested';
+  if (doc.internalCheckStatus === 'Not Available Internally') return 'ready_to_request';
+  return 'pending_check';
+};
+
+interface DocumentsScreenProps {
+  wpLaunchSignal?: {
+    nonce: number;
+    clientId?: string;
+    presetDocName?: string;
+    sharedAssets?: LocalUploadAsset[];
+  } | null;
+  onClearSharedAssets?: () => void;
+}
+
+export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
+  wpLaunchSignal,
+  onClearSharedAssets,
+}) => {
+  const { user } = useAuth();
+  const { colors } = useTheme();
+  const isAdmin = isAdminRole(user?.role);
+
+  const [activeTab, setActiveTab] = useState<'vault' | 'types'>('vault');
+  const [clients, setClients] = useState<ClientItem[]>([]);
+  const [docTypes, setDocTypes] = useState<DocumentTypeOption[]>([]);
+  const [loadingDocTypes, setLoadingDocTypes] = useState(true);
+
+  const [selectedClientId, setSelectedClientId] = useState('');
+  const [clientPickerOpen, setClientPickerOpen] = useState(false);
+
+  const [documents, setDocuments] = useState<ClientDocumentRecord[]>([]);
+  const [loadingDocs, setLoadingDocs] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [stats, setStats] = useState({
+    total: 0,
+    filteredTotal: 0,
+    available: 0,
+    notAvailable: 0,
+    pendingCheck: 0,
+    readyToRequest: 0,
+    requested: 0,
+  });
+
+  const [search, setSearch] = useState('');
+  const [filterCategoryId, setFilterCategoryId] = useState('All');
+  const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
+  const [workflowStage, setWorkflowStage] = useState<WorkflowStage>('All');
+
+  // Modals
+  const [addDocsOpen, setAddDocsOpen] = useState(false);
+  const [wpImportOpen, setWpImportOpen] = useState(false);
+  const [wpPresetDocName, setWpPresetDocName] = useState('');
+  const [wpInitialClientId, setWpInitialClientId] = useState('');
+
+  const [uploadDoc, setUploadDoc] = useState<ClientDocumentRecord | null>(null);
+  const [editDoc, setEditDoc] = useState<ClientDocumentRecord | null>(null);
+  const [emailDoc, setEmailDoc] = useState<ClientDocumentRecord | null>(null);
+  const [openingId, setOpeningId] = useState<string | null>(null);
+
+  // Document Types tab
+  const [typeSearch, setTypeSearch] = useState('');
+  const [typeModalOpen, setTypeModalOpen] = useState(false);
+  const [editingType, setEditingType] = useState<DocumentTypeOption | null>(null);
+
+  useEffect(() => {
+    if (!wpLaunchSignal) return;
+    setActiveTab('vault');
+    if (wpLaunchSignal.clientId !== undefined) {
+      setWpInitialClientId(wpLaunchSignal.clientId || selectedClientId);
+    } else {
+      setWpInitialClientId(selectedClientId);
+    }
+    setWpPresetDocName(wpLaunchSignal.presetDocName || '');
+    setWpImportOpen(true);
+  }, [wpLaunchSignal?.nonce]);
+
+  const loadDocTypes = useCallback(async () => {
+    try {
+      setLoadingDocTypes(true);
+      const res = await api.get('/document-categories');
+      setDocTypes(res.data?.data || []);
+    } catch {
+      // ignore
+    } finally {
+      setLoadingDocTypes(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadDocTypes();
+    api
+      .get('/clients?limit=1000')
+      .then((res) => setClients(res.data?.data?.clients || []))
+      .catch(() => setClients([]));
+  }, [loadDocTypes]);
+
+  const loadDocuments = useCallback(
+    async (isPull = false) => {
+      try {
+        if (isPull) setRefreshing(true);
+        else setLoadingDocs(true);
+        const params = new URLSearchParams();
+        params.set('page', String(page));
+        params.set('limit', '20');
+        if (selectedClientId) params.set('clientId', selectedClientId);
+        if (filterCategoryId !== 'All') params.set('categoryId', filterCategoryId);
+        if (workflowStage !== 'All') params.set('workflowStage', workflowStage);
+        if (search.trim()) params.set('search', search.trim());
+
+        const res = await api.get(`/documents?${params.toString()}`);
+        const data = res.data?.data;
+        setDocuments(data?.documents || []);
+        setTotalPages(data?.pagination?.pages || 1);
+        setStats({
+          total: data?.stats?.total ?? data?.pagination?.total ?? 0,
+          filteredTotal: data?.stats?.filteredTotal ?? data?.pagination?.total ?? 0,
+          available: data?.stats?.available ?? 0,
+          notAvailable: data?.stats?.notAvailable ?? 0,
+          pendingCheck: data?.stats?.pendingCheck ?? 0,
+          readyToRequest: data?.stats?.readyToRequest ?? 0,
+          requested: data?.stats?.requested ?? 0,
+        });
+      } catch (err: any) {
+        Alert.alert('Error', err?.response?.data?.message || 'Could not load documents');
+      } finally {
+        setLoadingDocs(false);
+        setRefreshing(false);
+      }
+    },
+    [selectedClientId, page, filterCategoryId, workflowStage, search]
+  );
+
+  useEffect(() => {
+    if (activeTab === 'vault') {
+      loadDocuments();
+    }
+  }, [activeTab, loadDocuments]);
+
+  const selectedClientObj = useMemo(
+    () => clients.find((c) => c._id === selectedClientId) || null,
+    [clients, selectedClientId]
+  );
+
+  const clientPickerOptions: PickerOption[] = useMemo(
+    () => [
+      { value: '', label: 'All Clients', subtitle: 'Firm-wide document tracker' },
+      ...clients.map((c) => ({
+        value: c._id,
+        label: c.businessName || c.name,
+        subtitle: [c.pan ? `PAN: ${c.pan}` : null, c.clientCode].filter(Boolean).join(' · '),
+      })),
+    ],
+    [clients]
+  );
+
+  const categoryPickerOptions: PickerOption[] = useMemo(
+    () => [
+      { value: 'All', label: 'All Document Types' },
+      ...docTypes.map((d) => ({ value: d._id, label: d.name, subtitle: d.code })),
+    ],
+    [docTypes]
+  );
+
+  const completionPct =
+    stats.total > 0 ? Math.round((stats.available / stats.total) * 100) : 0;
+
+  const handleOpenOrShare = async (doc: ClientDocumentRecord, mode: 'preview' | 'share') => {
+    try {
+      setOpeningId(doc._id);
+      await downloadAndOpenDocument(
+        doc._id,
+        doc.originalName || getDocDisplayName(doc),
+        doc.mimeType,
+        mode
+      );
+    } catch (err: any) {
+      Alert.alert('File Error', err?.message || 'Could not open document file');
+    } finally {
+      setOpeningId(null);
+    }
+  };
+
+  const handleCheckInternally = (doc: ClientDocumentRecord) => {
+    Alert.alert(
+      'Confirm Internal Check',
+      `Confirmed that "${getDocDisplayName(doc)}" for ${getClientDisplayName(doc.clientId)} is not available in office records?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Confirm',
+          onPress: async () => {
+            try {
+              await api.put(`/documents/${doc._id}`, {
+                internalCheckStatus: 'Not Available Internally',
+              });
+              await loadDocuments();
+            } catch (err: any) {
+              Alert.alert('Failed', err?.response?.data?.message || 'Could not update status');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleDeleteDoc = (doc: ClientDocumentRecord) => {
+    Alert.alert(
+      'Delete Document Record',
+      `Delete "${getDocDisplayName(doc)}" for ${getClientDisplayName(doc.clientId)}?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await api.delete(`/documents/${doc._id}`);
+              await loadDocuments();
+            } catch (err: any) {
+              Alert.alert('Failed', err?.response?.data?.message || 'Could not delete document');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleDeleteDocType = (dt: DocumentTypeOption) => {
+    Alert.alert('Delete Document Type', `Remove "${dt.name}" from Document Types?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await api.delete(`/document-categories/${dt._id}`);
+            await loadDocTypes();
+          } catch (err: any) {
+            Alert.alert('Failed', err?.response?.data?.message || 'Could not delete document type');
+          }
+        },
+      },
+    ]);
+  };
+
+  const renderDocCard = ({ item: doc }: { item: ClientDocumentRecord }) => {
+    const stage = getWorkflowState(doc);
+    const stageBadge =
+      stage === 'available'
+        ? { label: 'Available', tone: 'emerald' as const }
+        : stage === 'requested'
+        ? { label: 'Requested', tone: 'indigo' as const }
+        : stage === 'ready_to_request'
+        ? { label: 'Ready to Email', tone: 'rose' as const }
+        : { label: 'Pending Check', tone: 'amber' as const };
+
+    return (
+      <View style={[styles.docCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <View style={styles.docTop}>
+          <View
+            style={[
+              styles.docIcon,
+              {
+                backgroundColor:
+                  stage === 'available'
+                    ? colors.emeraldBg
+                    : stage === 'requested'
+                    ? colors.indigoBg
+                    : colors.amberBg,
+              },
+            ]}
+          >
+            <Ionicons
+              name="document-text"
+              size={18}
+              color={
+                stage === 'available'
+                  ? colors.emerald
+                  : stage === 'requested'
+                  ? colors.indigo
+                  : colors.amber
+              }
+            />
+          </View>
+          <View style={styles.flex}>
+            <Text numberOfLines={1} style={[styles.docTitle, { color: colors.textPrimary }]}>
+              {getDocDisplayName(doc)}
+            </Text>
+            {stage === 'available' ? (
+              <Text numberOfLines={1} style={[styles.docMeta, { color: colors.textMuted }]}>
+                {doc.originalName || doc.filename} · {formatFileSize(doc.fileSize)}
+                {doc.description ? ` · ${doc.description}` : ''}
+              </Text>
+            ) : (
+              <Text numberOfLines={1} style={[styles.docMeta, { color: colors.textMuted }]}>
+                {doc.description || 'No file uploaded yet'}
+              </Text>
+            )}
+          </View>
+          <StatusBadge label={stageBadge.label} tone={stageBadge.tone} compact />
+        </View>
+
+        <View style={styles.docSubRow}>
+          {!selectedClientId && (
+            <TouchableOpacity
+              onPress={() => {
+                if (doc.clientId?._id) {
+                  setSelectedClientId(doc.clientId._id);
+                  setPage(1);
+                }
+              }}
+              style={[styles.clientTag, { backgroundColor: colors.bg, borderColor: colors.border }]}
+            >
+              <Ionicons name="business-outline" size={12} color={colors.brand} />
+              <Text numberOfLines={1} style={[styles.clientTagText, { color: colors.brandText }]}>
+                {getClientDisplayName(doc.clientId)}
+              </Text>
+            </TouchableOpacity>
+          )}
+          <Text style={[styles.dateText, { color: colors.textMuted }]}>
+            {formatDate(doc.updatedAt || doc.createdAt)}
+            {doc.uploadedBy?.name ? ` · ${doc.uploadedBy.name}` : ''}
+          </Text>
+        </View>
+
+        <View style={[styles.docActionBar, { borderTopColor: colors.border }]}>
+          {stage === 'available' && (
+            <>
+              <TouchableOpacity
+                onPress={() => handleOpenOrShare(doc, 'preview')}
+                disabled={openingId === doc._id}
+                style={[styles.pillBtn, { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder }]}
+              >
+                <Ionicons name="eye-outline" size={14} color={colors.brand} />
+                <Text style={[styles.pillBtnText, { color: colors.brandText }]}>Open</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => handleOpenOrShare(doc, 'share')}
+                disabled={openingId === doc._id}
+                style={[styles.pillBtn, { backgroundColor: colors.emeraldBg, borderColor: colors.emeraldBorder }]}
+              >
+                <Ionicons name="share-outline" size={14} color={colors.emerald} />
+                <Text style={[styles.pillBtnText, { color: colors.emerald }]}>Share</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => setUploadDoc(doc)}
+                style={[styles.iconAction, { backgroundColor: colors.bg, borderColor: colors.border }]}
+              >
+                <Ionicons name="cloud-upload-outline" size={15} color={colors.brand} />
+              </TouchableOpacity>
+            </>
+          )}
+
+          {stage === 'pending_check' && (
+            <>
+              <TouchableOpacity
+                onPress={() => handleCheckInternally(doc)}
+                style={[styles.pillBtn, { backgroundColor: colors.indigoBg, borderColor: colors.indigoBorder }]}
+              >
+                <Ionicons name="checkmark-done-outline" size={14} color={colors.indigo} />
+                <Text style={[styles.pillBtnText, { color: colors.indigo }]}>Verify</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setUploadDoc(doc)}
+                style={[styles.pillBtn, { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder }]}
+              >
+                <Ionicons name="cloud-upload-outline" size={14} color={colors.brand} />
+                <Text style={[styles.pillBtnText, { color: colors.brandText }]}>Upload</Text>
+              </TouchableOpacity>
+            </>
+          )}
+
+          {stage === 'ready_to_request' && (
+            <>
+              <TouchableOpacity
+                onPress={() => setEmailDoc(doc)}
+                style={[styles.pillBtn, { backgroundColor: colors.brand, borderColor: colors.brand }]}
+              >
+                <Ionicons name="mail-outline" size={14} color="#FFFFFF" />
+                <Text style={[styles.pillBtnText, { color: '#FFFFFF' }]}>Email</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setUploadDoc(doc)}
+                style={[styles.pillBtn, { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder }]}
+              >
+                <Ionicons name="cloud-upload-outline" size={14} color={colors.brand} />
+                <Text style={[styles.pillBtnText, { color: colors.brandText }]}>Upload</Text>
+              </TouchableOpacity>
+            </>
+          )}
+
+          {stage === 'requested' && (
+            <>
+              <TouchableOpacity
+                onPress={() => setUploadDoc(doc)}
+                style={[styles.pillBtn, { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder }]}
+              >
+                <Ionicons name="cloud-upload-outline" size={14} color={colors.brand} />
+                <Text style={[styles.pillBtnText, { color: colors.brandText }]}>Upload</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setEmailDoc(doc)}
+                style={[styles.iconAction, { backgroundColor: colors.indigoBg, borderColor: colors.indigoBorder }]}
+              >
+                <Ionicons name="mail-outline" size={15} color={colors.indigo} />
+              </TouchableOpacity>
+            </>
+          )}
+
+          <TouchableOpacity
+            onPress={() => setEditDoc(doc)}
+            style={[styles.iconAction, { backgroundColor: colors.bg, borderColor: colors.border }]}
+          >
+            <Ionicons name="create-outline" size={15} color={colors.textSecondary} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => handleDeleteDoc(doc)}
+            style={[styles.iconAction, { backgroundColor: colors.roseBg, borderColor: colors.roseBorder }]}
+          >
+            <Ionicons name="trash-outline" size={15} color={colors.rose} />
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  };
+
+  const filteredDocTypes = useMemo(
+    () =>
+      docTypes.filter((d) =>
+        d.name.toLowerCase().includes(typeSearch.trim().toLowerCase())
+      ),
+    [docTypes, typeSearch]
+  );
+
+  return (
+    <View style={[styles.screen, { backgroundColor: colors.bg }]}>
+      <AppHeader
+        title="Documents"
+        subtitle={
+          selectedClientObj
+            ? `${selectedClientObj.businessName || selectedClientObj.name} Vault`
+            : 'Client Vault & WhatsApp Import'
+        }
+      />
+
+      {/* Segmented Sub-tabs + Primary Actions */}
+      <View style={[styles.topBar, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
+        {isAdmin && (
+          <View style={[styles.tabSwitcher, { backgroundColor: colors.bg, borderColor: colors.border }]}>
+            <TouchableOpacity
+              onPress={() => setActiveTab('vault')}
+              style={[
+                styles.subTab,
+                activeTab === 'vault' && { backgroundColor: colors.brand },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.subTabText,
+                  { color: activeTab === 'vault' ? '#FFFFFF' : colors.textSecondary },
+                ]}
+              >
+                Client Vault
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setActiveTab('types')}
+              style={[
+                styles.subTab,
+                activeTab === 'types' && { backgroundColor: colors.brand },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.subTabText,
+                  { color: activeTab === 'types' ? '#FFFFFF' : colors.textSecondary },
+                ]}
+              >
+                Document Types ({docTypes.length})
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {activeTab === 'vault' && (
+          <View style={styles.ctaRow}>
+            <TouchableOpacity
+              onPress={() => setAddDocsOpen(true)}
+              style={[styles.ctaBtn, { backgroundColor: colors.brand }]}
+            >
+              <Ionicons name="cloud-upload-outline" size={17} color="#FFFFFF" />
+              <Text style={styles.ctaText}>Upload Documents</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => {
+                setWpInitialClientId(selectedClientId);
+                setWpPresetDocName('');
+                setWpImportOpen(true);
+              }}
+              style={[styles.ctaBtn, { backgroundColor: colors.whatsappDark }]}
+            >
+              <Ionicons name="logo-whatsapp" size={17} color="#FFFFFF" />
+              <Text style={styles.ctaText}>Import from WP</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+      </View>
+
+      {activeTab === 'types' ? (
+        <View style={styles.flex}>
+          <View style={[styles.typeToolbar, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
+            <View style={[styles.searchBox, { backgroundColor: colors.bg, borderColor: colors.border }]}>
+              <Ionicons name="search" size={16} color={colors.textMuted} />
+              <TextInput
+                value={typeSearch}
+                onChangeText={setTypeSearch}
+                placeholder="Search document types..."
+                placeholderTextColor={colors.textMuted}
+                style={[styles.searchInput, { color: colors.textPrimary }]}
+              />
+            </View>
+            <TouchableOpacity
+              onPress={() => {
+                setEditingType(null);
+                setTypeModalOpen(true);
+              }}
+              style={[styles.addTypeBtn, { backgroundColor: colors.brand }]}
+            >
+              <Ionicons name="add" size={18} color="#FFFFFF" />
+              <Text style={styles.addTypeBtnText}>Add Type</Text>
+            </TouchableOpacity>
+          </View>
+
+          {loadingDocTypes ? (
+            <View style={styles.center}>
+              <ActivityIndicator size="large" color={colors.brand} />
+            </View>
+          ) : (
+            <FlatList
+              data={filteredDocTypes}
+              keyExtractor={(item) => item._id}
+              contentContainerStyle={styles.listContent}
+              renderItem={({ item }) => (
+                <View style={[styles.typeCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                  <View style={[styles.docIcon, { backgroundColor: colors.brandSoft }]}>
+                    <Ionicons name="document-text-outline" size={17} color={colors.brand} />
+                  </View>
+                  <View style={styles.flex}>
+                    <Text style={[styles.docTitle, { color: colors.textPrimary }]}>{item.name}</Text>
+                    {!!item.createdAt && (
+                      <Text style={[styles.docMeta, { color: colors.textMuted }]}>
+                        Added {formatDate(item.createdAt)}
+                      </Text>
+                    )}
+                  </View>
+                  <TouchableOpacity
+                    onPress={() => {
+                      setEditingType(item);
+                      setTypeModalOpen(true);
+                    }}
+                    style={[styles.iconAction, { backgroundColor: colors.bg, borderColor: colors.border }]}
+                  >
+                    <Ionicons name="create-outline" size={15} color={colors.textSecondary} />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => handleDeleteDocType(item)}
+                    style={[styles.iconAction, { backgroundColor: colors.roseBg, borderColor: colors.roseBorder }]}
+                  >
+                    <Ionicons name="trash-outline" size={15} color={colors.rose} />
+                  </TouchableOpacity>
+                </View>
+              )}
+            />
+          )}
+        </View>
+      ) : (
+        <View style={styles.flex}>
+          {/* Client Folder Selector & Filters */}
+          <View style={[styles.filterBar, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
+            <View style={styles.folderRow}>
+              <TouchableOpacity
+                onPress={() => setClientPickerOpen(true)}
+                style={[styles.folderBtn, { backgroundColor: colors.bg, borderColor: colors.border }]}
+              >
+                <Ionicons name="folder-open" size={16} color={colors.brand} />
+                <Text numberOfLines={1} style={[styles.folderBtnText, { color: colors.textPrimary }]}>
+                  {selectedClientObj
+                    ? selectedClientObj.businessName || selectedClientObj.name
+                    : `All Clients (${clients.length})`}
+                </Text>
+                <Ionicons name="chevron-down" size={15} color={colors.textMuted} />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => setCategoryPickerOpen(true)}
+                style={[styles.typeFilterBtn, { backgroundColor: colors.bg, borderColor: colors.border }]}
+              >
+                <Text numberOfLines={1} style={[styles.typeFilterText, { color: colors.textSecondary }]}>
+                  {filterCategoryId === 'All'
+                    ? 'All Types'
+                    : docTypes.find((d) => d._id === filterCategoryId)?.name || 'Type'}
+                </Text>
+                <Ionicons name="chevron-down" size={14} color={colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            {selectedClientObj && stats.total > 0 && (
+              <View style={[styles.readyBarWrap, { backgroundColor: colors.bg, borderColor: colors.border }]}>
+                <View style={styles.readyTextRow}>
+                  <Text style={[styles.readyLabel, { color: colors.textSecondary }]}>
+                    Vault Ready ({stats.available}/{stats.total})
+                  </Text>
+                  <Text style={[styles.readyPct, { color: colors.emerald }]}>{completionPct}%</Text>
+                </View>
+                <View style={[styles.progressTrack, { backgroundColor: colors.cardSecondary }]}>
+                  <View style={[styles.progressFill, { width: `${completionPct}%` }]} />
+                </View>
+              </View>
+            )}
+
+            <View style={[styles.searchBox, { backgroundColor: colors.bg, borderColor: colors.border }]}>
+              <Ionicons name="search" size={16} color={colors.textMuted} />
+              <TextInput
+                value={search}
+                onChangeText={(txt) => {
+                  setSearch(txt);
+                  setPage(1);
+                }}
+                placeholder="Search document name, filename, or remarks..."
+                placeholderTextColor={colors.textMuted}
+                style={[styles.searchInput, { color: colors.textPrimary }]}
+              />
+              {search.length > 0 && (
+                <TouchableOpacity onPress={() => setSearch('')}>
+                  <Ionicons name="close-circle" size={16} color={colors.textMuted} />
+                </TouchableOpacity>
+              )}
+            </View>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.stagePills}
+            >
+              {(
+                [
+                  { key: 'All', label: `All (${stats.total})` },
+                  { key: 'available', label: `Available (${stats.available})` },
+                  { key: 'pending_check', label: `Pending (${stats.pendingCheck})` },
+                  { key: 'ready_to_request', label: `Ready to Email (${stats.readyToRequest})` },
+                  { key: 'requested', label: `Requested (${stats.requested})` },
+                ] as { key: WorkflowStage; label: string }[]
+              ).map((pill) => {
+                const active = workflowStage === pill.key;
+                return (
+                  <TouchableOpacity
+                    key={pill.key}
+                    onPress={() => {
+                      setWorkflowStage(pill.key);
+                      setPage(1);
+                    }}
+                    style={[
+                      styles.stagePill,
+                      {
+                        backgroundColor: active ? colors.brand : colors.bg,
+                        borderColor: active ? colors.brand : colors.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.stagePillText,
+                        { color: active ? '#FFFFFF' : colors.textSecondary },
+                      ]}
+                    >
+                      {pill.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+
+          {loadingDocs ? (
+            <View style={styles.center}>
+              <ActivityIndicator size="large" color={colors.brand} />
+              <Text style={[styles.docMeta, { color: colors.textMuted }]}>Loading vault...</Text>
+            </View>
+          ) : (
+            <FlatList
+              data={documents}
+              keyExtractor={(item) => item._id}
+              renderItem={renderDocCard}
+              contentContainerStyle={styles.listContent}
+              refreshControl={
+                <RefreshControl refreshing={refreshing} onRefresh={() => loadDocuments(true)} />
+              }
+              ListEmptyComponent={
+                <View style={[styles.emptyBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                  <Ionicons name="folder-open-outline" size={34} color={colors.textMuted} />
+                  <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
+                    No documents found
+                  </Text>
+                  <Text style={[styles.emptyDesc, { color: colors.textMuted }]}>
+                    Tap Upload Documents or Import from WP to add client files.
+                  </Text>
+                </View>
+              }
+              ListFooterComponent={
+                totalPages > 1 ? (
+                  <View style={styles.paginationRow}>
+                    <TouchableOpacity
+                      disabled={page <= 1}
+                      onPress={() => setPage((p) => Math.max(1, p - 1))}
+                      style={[
+                        styles.pageBtn,
+                        { backgroundColor: colors.card, borderColor: colors.border, opacity: page <= 1 ? 0.45 : 1 },
+                      ]}
+                    >
+                      <Text style={[styles.pageBtnText, { color: colors.textPrimary }]}>Previous</Text>
+                    </TouchableOpacity>
+                    <Text style={[styles.pageInfo, { color: colors.textSecondary }]}>
+                      Page {page} of {totalPages}
+                    </Text>
+                    <TouchableOpacity
+                      disabled={page >= totalPages}
+                      onPress={() => setPage((p) => Math.min(totalPages, p + 1))}
+                      style={[
+                        styles.pageBtn,
+                        {
+                          backgroundColor: colors.card,
+                          borderColor: colors.border,
+                          opacity: page >= totalPages ? 0.45 : 1,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.pageBtnText, { color: colors.textPrimary }]}>Next</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : undefined
+              }
+            />
+          )}
+        </View>
+      )}
+
+      {/* Pickers & Modals */}
+      <FilterPickerModal
+        visible={clientPickerOpen}
+        title="Select Client Folder"
+        options={clientPickerOptions}
+        selectedValue={selectedClientId}
+        onSelect={(val) => {
+          setSelectedClientId(val);
+          setPage(1);
+        }}
+        onClose={() => setClientPickerOpen(false)}
+        searchPlaceholder="Filter clients or PAN..."
+      />
+
+      <FilterPickerModal
+        visible={categoryPickerOpen}
+        title="Filter Document Type"
+        options={categoryPickerOptions}
+        selectedValue={filterCategoryId}
+        onSelect={(val) => {
+          setFilterCategoryId(val);
+          setPage(1);
+        }}
+        onClose={() => setCategoryPickerOpen(false)}
+      />
+
+      <AddDocumentsModal
+        visible={addDocsOpen}
+        onClose={() => setAddDocsOpen(false)}
+        clients={clients}
+        docTypes={docTypes}
+        initialClientId={selectedClientId}
+        onDocTypeCreated={(created) => setDocTypes((prev) => [...prev, created])}
+        onSaved={(savedClientId) => {
+          if (!selectedClientId && savedClientId) {
+            setSelectedClientId(savedClientId);
+            setPage(1);
+          } else {
+            loadDocuments();
+          }
+        }}
+      />
+
+      <WhatsAppImportModal
+        visible={wpImportOpen}
+        onClose={() => setWpImportOpen(false)}
+        clients={clients}
+        docTypes={docTypes}
+        initialClientId={wpInitialClientId || selectedClientId}
+        presetDocName={wpPresetDocName}
+        incomingSharedAssets={wpLaunchSignal?.sharedAssets || []}
+        onClearIncomingShare={onClearSharedAssets}
+        onImported={(savedClientId) => {
+          if (!selectedClientId && savedClientId) {
+            setSelectedClientId(savedClientId);
+            setPage(1);
+          } else {
+            loadDocuments();
+          }
+        }}
+      />
+
+      <UploadDocFileModal
+        doc={uploadDoc}
+        onClose={() => setUploadDoc(null)}
+        onSaved={loadDocuments}
+        onImportFromWhatsApp={(target) => {
+          setWpInitialClientId(target.clientId?._id || selectedClientId);
+          setWpPresetDocName(getDocDisplayName(target));
+          setWpImportOpen(true);
+        }}
+      />
+
+      <EditDocModal doc={editDoc} onClose={() => setEditDoc(null)} onSaved={loadDocuments} />
+      <EmailRequestModal doc={emailDoc} onClose={() => setEmailDoc(null)} onSent={loadDocuments} />
+
+      <DocTypeModal
+        visible={typeModalOpen}
+        editing={editingType}
+        onClose={() => setTypeModalOpen(false)}
+        onSaved={loadDocTypes}
+      />
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  screen: { flex: 1 },
+  topBar: {
+    borderBottomWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 10,
+  },
+  tabSwitcher: {
+    flexDirection: 'row',
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 3,
+    gap: 4,
+  },
+  subTab: { flex: 1, paddingVertical: 8, borderRadius: 9, alignItems: 'center' },
+  subTabText: { fontSize: 12.5, fontWeight: '700' },
+  ctaRow: { flexDirection: 'row', gap: 9 },
+  ctaBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 11,
+    borderRadius: 12,
+  },
+  ctaText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  filterBar: { borderBottomWidth: 1, padding: 12, gap: 9 },
+  folderRow: { flexDirection: 'row', gap: 8 },
+  folderBtn: {
+    flex: 1.4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+  },
+  folderBtnText: { flex: 1, fontSize: 12.5, fontWeight: '700' },
+  typeFilterBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+  },
+  typeFilterText: { flex: 1, fontSize: 12, fontWeight: '600', marginRight: 4 },
+  readyBarWrap: { borderRadius: 11, borderWidth: 1, padding: 9, gap: 5 },
+  readyTextRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  readyLabel: { fontSize: 11.5, fontWeight: '700' },
+  readyPct: { fontSize: 11.5, fontWeight: '800' },
+  progressTrack: { height: 5, borderRadius: 999, overflow: 'hidden' },
+  progressFill: { height: '100%', backgroundColor: '#10B981', borderRadius: 999 },
+  searchBox: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+  },
+  searchInput: { flex: 1, fontSize: 13, padding: 0 },
+  stagePills: { gap: 7 },
+  stagePill: {
+    paddingHorizontal: 11,
+    paddingVertical: 6.5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  stagePillText: { fontSize: 11.5, fontWeight: '700' },
+  listContent: { padding: 14, gap: 11, paddingBottom: 28 },
+  docCard: { borderRadius: 16, borderWidth: 1, padding: 13, gap: 9 },
+  docTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  docIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  docTitle: { fontSize: 14, fontWeight: '800' },
+  docMeta: { fontSize: 11.5, marginTop: 2 },
+  docSubRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  clientTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    borderWidth: 1,
+    maxWidth: '65%',
+  },
+  clientTagText: { fontSize: 11.5, fontWeight: '700' },
+  dateText: { fontSize: 11 },
+  docActionBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 7,
+    paddingTop: 9,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  pillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6.5,
+    borderRadius: 9,
+    borderWidth: 1,
+  },
+  pillBtnText: { fontSize: 11.5, fontWeight: '700' },
+  iconAction: {
+    width: 32,
+    height: 32,
+    borderRadius: 9,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  typeToolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 12,
+    borderBottomWidth: 1,
+  },
+  addTypeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    height: 38,
+    borderRadius: 11,
+  },
+  addTypeBtnText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '700' },
+  typeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+  },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 },
+  emptyBox: {
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 28,
+    alignItems: 'center',
+    gap: 7,
+    marginTop: 18,
+  },
+  emptyTitle: { fontSize: 15, fontWeight: '700' },
+  emptyDesc: { fontSize: 12.5, textAlign: 'center' },
+  paginationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 6,
+  },
+  pageBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  pageBtnText: { fontSize: 12.5, fontWeight: '700' },
+  pageInfo: { fontSize: 12, fontWeight: '700' },
+});
