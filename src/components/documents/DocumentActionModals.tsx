@@ -78,9 +78,21 @@ export const UploadDocFileModal: React.FC<UploadDocFileModalProps> = ({
       formData.append('file', filePart);
       formData.append('availabilityStatus', 'Available');
       if (remarks.trim()) formData.append('description', remarks.trim());
-      await api.put(`/documents/${doc._id}`, formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      });
+      if (doc.isVirtualMissing || doc._id.startsWith('required:')) {
+        const cid = doc.clientId?._id;
+        if (!cid) {
+          throw new Error('Please select a client first.');
+        }
+        formData.append('clientId', cid);
+        formData.append('documentName', getDocDisplayName(doc));
+        await api.post('/documents/upload', formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
+      } else {
+        await api.put(`/documents/${doc._id}`, formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
+      }
       Alert.alert('Uploaded', `"${getDocDisplayName(doc)}" marked Available.`);
       onClose();
       await onSaved();

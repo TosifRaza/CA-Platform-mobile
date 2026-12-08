@@ -39,12 +39,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ title, subtitle }) => {
         </View>
 
         <View style={styles.actions}>
-          <View style={[styles.rolePill, { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder }]}>
-            <Text numberOfLines={1} style={[styles.roleText, { color: colors.brandText }]}>
-              {user?.role || 'User'}
-            </Text>
-          </View>
-
           <TouchableOpacity
             onPress={toggleTheme}
             accessibilityLabel="Toggle color theme"
@@ -108,17 +102,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-  },
-  rolePill: {
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 999,
-    borderWidth: 1,
-    maxWidth: 94,
-  },
-  roleText: {
-    fontSize: 10.5,
-    fontWeight: '700',
   },
   iconBtn: {
     width: 35,

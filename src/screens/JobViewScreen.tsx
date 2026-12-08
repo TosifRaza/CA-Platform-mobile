@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -12,34 +12,25 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import api from '../services/api';
-import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { EmployeeItem, isAdminRole } from '../types';
+import { EmployeeItem } from '../types';
 import { exportCsvFile, formatDate } from '../utils/fileHelper';
-import { getEmployeeLiveStatus, getJobLiveStatus } from '../utils/jobStatusHelper';
-import { AppHeader } from '../components/common/AppHeader';
-import { FilterPickerModal, PickerOption } from '../components/common/FilterPickerModal';
-import { StatusBadge } from '../components/common/StatusBadge';
 import {
   getJobDocuments,
   getJobEmployees,
   getJobWorks,
   getPrimaryDueDate,
-  JobDetailModal,
-  JobDetailTab,
-} from '../components/jobs/JobDetailModal';
+} from '../utils/jobHelpers';
+import { getJobLiveStatus } from '../utils/jobStatusHelper';
+import { AppHeader } from '../components/common/AppHeader';
+import { FilterPickerModal, PickerOption } from '../components/common/FilterPickerModal';
+import { StatusBadge } from '../components/common/StatusBadge';
 
-interface JobViewScreenProps {
-  onOpenWhatsAppImportForClient?: (clientId: string, presetDocName?: string) => void;
-}
-
-export const JobViewScreen: React.FC<JobViewScreenProps> = ({
-  onOpenWhatsAppImportForClient,
-}) => {
-  const { user } = useAuth();
+export const JobViewScreen: React.FC = () => {
+  const navigation = useNavigation<any>();
   const { colors } = useTheme();
-  const isAdminOrCA = isAdminRole(user?.role);
 
   const [jobs, setJobs] = useState<any[]>([]);
   const [allEmployees, setAllEmployees] = useState<EmployeeItem[]>([]);
@@ -56,13 +47,9 @@ export const JobViewScreen: React.FC<JobViewScreenProps> = ({
     'type' | 'client' | 'employee' | 'status' | null
   >(null);
 
-  // Active modal
-  const [activeJob, setActiveJob] = useState<any | null>(null);
-  const [modalTab, setModalTab] = useState<JobDetailTab>('dates');
-
-  const loadJobs = useCallback(async (isPull = false) => {
+  const loadJobs = useCallback(async (silentOrPull = false) => {
     try {
-      if (isPull) setRefreshing(true);
+      if (silentOrPull) setRefreshing(true);
       else setLoading(true);
       const [jobsRes, empsRes] = await Promise.all([
         api.get('/jobs?limit=200'),
@@ -78,9 +65,11 @@ export const JobViewScreen: React.FC<JobViewScreenProps> = ({
     }
   }, []);
 
-  useEffect(() => {
-    loadJobs();
-  }, [loadJobs]);
+  useFocusEffect(
+    useCallback(() => {
+      loadJobs(jobs.length > 0);
+    }, [loadJobs])
+  );
 
   const employeeOptions = useMemo(() => {
     const map = new Map<string, string>();
@@ -182,12 +171,8 @@ export const JobViewScreen: React.FC<JobViewScreenProps> = ({
       }
 
       if (!q) return true;
-      const clientName = (
-        job.companyName ||
-        job.clientId?.businessName ||
-        job.clientId?.name ||
-        ''
-      ).toLowerCase();
+      const company = (job.companyName || job.clientId?.businessName || '').toLowerCase();
+      const clientName = (job.clientId?.name || '').toLowerCase();
       const pan = (job.clientId?.pan || '').toLowerCase();
       const jobCode = (job.jobCode || '').toLowerCase();
       const workNames = getJobWorks(job)
@@ -198,6 +183,7 @@ export const JobViewScreen: React.FC<JobViewScreenProps> = ({
         .join(' ');
       return (
         jobCode.includes(q) ||
+        company.includes(q) ||
         clientName.includes(q) ||
         pan.includes(q) ||
         workNames.includes(q) ||
@@ -260,11 +246,6 @@ export const JobViewScreen: React.FC<JobViewScreenProps> = ({
     }
   };
 
-  const openModal = (job: any, tab: JobDetailTab) => {
-    setActiveJob(job);
-    setModalTab(tab);
-  };
-
   const pickerConfig = useMemo((): {
     title: string;
     selected: string;
@@ -323,179 +304,108 @@ export const JobViewScreen: React.FC<JobViewScreenProps> = ({
   const activeEmpLabel =
     employeeOptions.find((e) => e.value === employeeFilter)?.label || 'All Employees';
 
-  const renderJobCard = ({ item: job }: { item: any }) => {
-    const clientName = job.companyName || job.clientId?.businessName || job.clientId?.name || 'Client';
-    const pan = job.clientId?.pan || '';
-    const works = getJobWorks(job);
-    const emps = getJobEmployees(job);
-    const docs = getJobDocuments(job);
-    const transfersCount = Array.isArray(job.switchHistory) ? job.switchHistory.length : 0;
-    const primaryDue = getPrimaryDueDate(job);
-    const live = getJobLiveStatus(job);
+  const getCompanyInitials = (label: string) => {
+    const words = label
+      .replace(/[^a-zA-Z0-9\s]/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    if (words.length >= 2) {
+      return `${words[0][0]}${words[1][0]}`.toUpperCase();
+    }
+    return label.slice(0, 2).toUpperCase() || 'CA';
+  };
 
-    const assignList = Array.isArray(job.employeeAssignments) ? job.employeeAssignments : [];
-    const sortedEmps = [...emps].sort((a, b) => {
-      const rank = (e: any) => {
-        const rec = assignList.find(
-          (r: any) => String(r.employeeId?._id || r.employeeId) === String(e._id || e.id) && r.isActive !== false
-        );
-        if (rec?.acceptanceStatus === 'Rejected') return 0;
-        if (rec?.todayLog?.workStatus === 'Blocked') return 1;
-        if (rec?.acceptanceStatus === 'Pending') return 2;
-        return 3;
-      };
-      return rank(a) - rank(b);
-    });
-    const visibleEmps = sortedEmps.slice(0, 2);
-    const extraCount = Math.max(0, sortedEmps.length - 2);
-    const visibleWorks = works.slice(0, 3);
-    const extraWorksCount = Math.max(0, works.length - visibleWorks.length);
-    const shortDueDate = primaryDue
-      ? formatDate(primaryDue).replace(/,?\s+\d{4}$/, '')
-      : 'Set date';
+  const getAvatarTheme = (seed: string) => {
+    const palette = [
+      { bg: colors.brandSoft, border: colors.brandBorder, text: colors.brandText, accent: colors.brand },
+      { bg: colors.indigoBg, border: colors.indigoBorder, text: colors.indigo, accent: colors.indigo },
+      { bg: colors.tealBg, border: colors.tealBorder, text: colors.teal, accent: colors.teal },
+      { bg: colors.purpleBg, border: colors.purpleBorder, text: colors.purple, accent: colors.purple },
+      { bg: colors.emeraldBg, border: colors.emeraldBorder, text: colors.emerald, accent: colors.emerald },
+    ];
+    let hash = 0;
+    for (let i = 0; i < seed.length; i += 1) {
+      hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+    }
+    return palette[hash % palette.length];
+  };
+
+  const renderJobCard = ({ item: job }: { item: any }) => {
+    const companyName =
+      job.companyName || job.clientId?.businessName || job.clientId?.name || 'Client';
+    const clientName = job.clientId?.name || '';
+    const pan = job.clientId?.pan || '';
+    const code = job.clientId?.clientCode || '';
+    const liveStatus = getJobLiveStatus(job);
+    const theme = getAvatarTheme(companyName);
+    const initials = getCompanyInitials(companyName);
 
     return (
-      <View style={[styles.jobCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        {/* Job code and status */}
-        <View style={styles.cardTop}>
-          <View style={styles.codeGroup}>
-            <View style={[styles.codePill, { backgroundColor: colors.bg, borderColor: colors.border }]}>
-              <Text style={[styles.codePillText, { color: colors.textPrimary }]}>{job.jobCode}</Text>
+      <TouchableOpacity
+        activeOpacity={0.78}
+        onPress={() => navigation.navigate('JobDetails', { job, allEmployees })}
+        style={[styles.jobCard, { backgroundColor: colors.card, borderColor: colors.border }]}
+      >
+        <View style={[styles.avatarBadge, { backgroundColor: theme.bg, borderColor: theme.border }]}>
+          <Text style={[styles.avatarText, { color: theme.text }]}>{initials}</Text>
+        </View>
+
+        <View style={styles.cardBody}>
+          <View style={styles.cardTopRow}>
+            <Text numberOfLines={1} style={[styles.companyName, { color: colors.textPrimary }]}>
+              {companyName}
+            </Text>
+            <View style={styles.statusWrap}>
+              <StatusBadge label={liveStatus.label} tone={liveStatus.tone} showDot compact />
             </View>
           </View>
-          <StatusBadge label={live.label} tone={live.tone} compact />
-        </View>
 
-        {/* Client Row */}
-        <View style={styles.clientSection}>
-          <View style={styles.clientTitleRow}>
-            {(job.jobType === 'Internal' || job.jobType === 'Others') && (
-              <StatusBadge
-                label={job.jobType}
-                tone={job.jobType === 'Internal' ? 'purple' : 'slate'}
-                compact
-              />
-            )}
-            <Text numberOfLines={1} style={[styles.clientName, { color: colors.textPrimary }]}>
-              {clientName}
-            </Text>
+          {!!clientName && clientName !== companyName && (
+            <View style={styles.clientSubRow}>
+              <Ionicons name="person-outline" size={11.5} color={colors.textMuted} />
+              <Text numberOfLines={1} style={[styles.clientSub, { color: colors.textSecondary }]}>
+                {clientName}
+              </Text>
+            </View>
+          )}
+
+          <View style={styles.cardBottomRow}>
+            <View
+              style={[
+                styles.panChip,
+                { backgroundColor: colors.cardSecondary, borderColor: colors.border },
+              ]}
+            >
+              <Ionicons name="card-outline" size={11.5} color={colors.textMuted} />
+              <Text style={[styles.panLabel, { color: colors.textMuted }]}>
+                {pan ? 'PAN' : code ? 'CODE' : 'PAN'}
+              </Text>
+              <Text style={[styles.panValue, { color: colors.textPrimary }]}>
+                {pan || code || '—'}
+              </Text>
+            </View>
+
+            <View
+              style={[
+                styles.arrowBox,
+                { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder },
+              ]}
+            >
+              <Ionicons name="chevron-forward" size={15} color={colors.brand} />
+            </View>
           </View>
-          {!!(pan || job.clientId?.clientCode) && (
-            <Text style={[styles.panText, { color: colors.textMuted }]}>
-              {pan ? `PAN: ${pan}` : job.clientId?.clientCode}
-            </Text>
-          )}
         </View>
-
-        {/* Work & Tax Badges */}
-        <View style={styles.worksSection}>
-          {works.length > 0 ? (
-            visibleWorks.map((w: any, wIdx: number) => {
-              const tax = w?.taxId && typeof w.taxId === 'object' ? w.taxId : null;
-              return (
-                <View key={w?._id || wIdx} style={styles.workLine}>
-                  <Text numberOfLines={1} style={[styles.workName, { color: colors.textPrimary }]}>
-                    {w?.workName || 'Work'}
-                  </Text>
-                  {!!tax?.taxName && <StatusBadge label={tax.taxName} tone="blue" compact />}
-                  {!!tax?.applicableFinancialYear && (
-                    <Text numberOfLines={1} style={[styles.fyText, { color: colors.textMuted }]}>
-                      FY {tax.applicableFinancialYear}
-                    </Text>
-                  )}
-                </View>
-              );
-            })
-          ) : (
-            <Text style={[styles.workName, { color: colors.textPrimary }]}>
-              {job.jobTitle || '-'}
-            </Text>
-          )}
-          {extraWorksCount > 0 && (
-            <Text style={[styles.moreWorksText, { color: colors.brand }]}>
-              +{extraWorksCount} more {extraWorksCount === 1 ? 'work' : 'works'}
-            </Text>
-          )}
-        </View>
-
-        {/* Team Chips */}
-        {emps.length > 0 && (
-          <View style={styles.teamRow}>
-            {visibleEmps.map((e: any, eIdx: number) => {
-              const eid = String(e._id || e.id);
-              const rec = assignList.find(
-                (a: any) =>
-                  String(a.employeeId?._id || a.employeeId) === eid && a.isActive !== false
-              );
-              const empLive = getEmployeeLiveStatus(rec, true);
-              return (
-                <StatusBadge
-                  key={eid || eIdx}
-                  label={`${e.name} · ${empLive.shortLabel}`}
-                  tone={empLive.tone}
-                  showDot
-                  compact
-                />
-              );
-            })}
-            {extraCount > 0 && (
-              <StatusBadge label={`+${extraCount} more`} tone="blue" compact />
-            )}
-            {transfersCount > 0 && (
-              <StatusBadge label={`${transfersCount}x Transfer`} tone="amber" compact />
-            )}
-          </View>
-        )}
-
-        {/* Compact job actions */}
-        <View style={[styles.actionGrid, { borderTopColor: colors.border }]}>
-          <TouchableOpacity
-            onPress={() => openModal(job, 'dates')}
-            style={[styles.actionTile, { backgroundColor: colors.brandSoft, borderColor: colors.border }]}
-          >
-            <Ionicons name="calendar-outline" size={16} color={colors.brand} />
-            <Text numberOfLines={1} style={[styles.actionTileText, { color: colors.textPrimary }]}>
-              {shortDueDate}
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => openModal(job, 'docs')}
-            style={[styles.actionTile, { backgroundColor: colors.bg, borderColor: colors.border }]}
-          >
-            <Ionicons name="document-text-outline" size={16} color={colors.indigo} />
-            <Text numberOfLines={1} style={[styles.actionTileText, { color: colors.textPrimary }]}>
-              {docs.length} {docs.length === 1 ? 'doc' : 'docs'}
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => openModal(job, 'team')}
-            style={[styles.actionTile, { backgroundColor: colors.bg, borderColor: colors.border }]}
-          >
-            <Ionicons name="people-outline" size={16} color={colors.amber} />
-            <Text numberOfLines={1} style={[styles.actionTileText, { color: colors.textPrimary }]}>
-              {emps.length > 0 ? `Team · ${emps.length}` : 'No team'}
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => openModal(job, 'submission')}
-            style={[styles.actionTile, { backgroundColor: colors.bg, borderColor: colors.border }]}
-          >
-            <Ionicons name="clipboard-outline" size={16} color={colors.emerald} />
-            <Text numberOfLines={1} style={[styles.actionTileText, { color: colors.textPrimary }]}>
-              Info
-            </Text>
-          </TouchableOpacity>
-        </View>
-      </View>
+      </TouchableOpacity>
     );
   };
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.bg }]}>
-      <AppHeader title="Job View" subtitle={`${filteredJobs.length} ${filteredJobs.length === 1 ? 'Job' : 'Jobs'} · Live Tracker`} />
+      <AppHeader
+        title="Job View"
+        subtitle={`${filteredJobs.length} ${filteredJobs.length === 1 ? 'Job' : 'Jobs'} · Live Tracker`}
+      />
 
       {/* Top Toolbar: Search + Export */}
       <View style={[styles.toolbar, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
@@ -505,7 +415,7 @@ export const JobViewScreen: React.FC<JobViewScreenProps> = ({
             <TextInput
               value={search}
               onChangeText={setSearch}
-              placeholder="Search client, job code, work, employee..."
+              placeholder="Search client, company, PAN, job..."
               placeholderTextColor={colors.textMuted}
               style={[styles.searchInput, { color: colors.textPrimary }]}
             />
@@ -629,7 +539,7 @@ export const JobViewScreen: React.FC<JobViewScreenProps> = ({
         </ScrollView>
       </View>
 
-      {/* Main Content */}
+      {/* Main List */}
       {loading ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color={colors.brand} />
@@ -665,21 +575,6 @@ export const JobViewScreen: React.FC<JobViewScreenProps> = ({
         selectedValue={pickerConfig.selected}
         onSelect={(val) => activePicker && handleFilterSelect(activePicker, val)}
         onClose={() => setActivePicker(null)}
-      />
-
-      <JobDetailModal
-        visible={Boolean(activeJob)}
-        job={activeJob}
-        initialTab={modalTab}
-        isAdminOrCA={isAdminOrCA}
-        allEmployees={allEmployees}
-        onClose={() => setActiveJob(null)}
-        onJobUpdated={() => loadJobs(true)}
-        onRefreshSingleJob={setActiveJob}
-        onOpenWhatsAppImport={(cId, preset) => {
-          setActiveJob(null);
-          onOpenWhatsAppImportForClient?.(cId, preset);
-        }}
       />
     </View>
   );
@@ -731,61 +626,100 @@ const styles = StyleSheet.create({
     maxWidth: 165,
   },
   filterChipText: { fontSize: 12, fontWeight: '600' },
-  listContent: { padding: 14, gap: 12, paddingBottom: 26 },
+  listContent: { padding: 14, gap: 11, paddingBottom: 26 },
   jobCard: {
-    borderRadius: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 18,
     borderWidth: 1,
-    padding: 12,
-    gap: 9,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    gap: 12,
     shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 2 },
+    shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.05,
-    shadowRadius: 7,
-    elevation: 1,
+    shadowRadius: 8,
+    elevation: 2,
   },
-  cardTop: {
+  avatarBadge: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: {
+    fontSize: 15,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  cardBody: {
+    flex: 1,
+    gap: 6,
+    minWidth: 0,
+  },
+  cardTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
   },
-  codeGroup: { flexDirection: 'row', alignItems: 'center', gap: 7, flex: 1, minWidth: 0 },
-  codePill: {
-    paddingHorizontal: 9,
-    paddingVertical: 5,
+  companyName: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 15.5,
+    fontWeight: '700',
+    letterSpacing: -0.25,
+  },
+  statusWrap: {
+    flexShrink: 0,
+  },
+  clientSubRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: -2,
+  },
+  clientSub: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  cardBottomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  panChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3.5,
     borderRadius: 8,
     borderWidth: 1,
   },
-  codePillText: { fontSize: 11.5, fontWeight: '800', letterSpacing: 0.2 },
-  clientSection: { gap: 2 },
-  clientTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  clientName: { fontSize: 16, fontWeight: '700', flex: 1 },
-  panText: { fontSize: 11.5, fontWeight: '500' },
-  worksSection: { gap: 4 },
-  workLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  workName: { fontSize: 12.5, fontWeight: '600', flex: 1, minWidth: 0 },
-  fyText: { fontSize: 10.5, flexShrink: 1 },
-  moreWorksText: { fontSize: 11, fontWeight: '700', paddingTop: 2 },
-  teamRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  actionGrid: {
-    flexDirection: 'row',
-    gap: 6,
-    paddingTop: 9,
-    borderTopWidth: StyleSheet.hairlineWidth,
+  panLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.5,
   },
-  actionTile: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: 'column',
+  panValue: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+    fontVariant: ['tabular-nums'],
+  },
+  arrowBox: {
+    width: 28,
+    height: 28,
+    borderRadius: 999,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
-    paddingVertical: 7,
-    paddingHorizontal: 3,
-    borderRadius: 11,
-    borderWidth: 1,
   },
-  actionTileText: { fontSize: 10.5, fontWeight: '700' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 },
   centerText: { fontSize: 13 },
   emptyBox: {

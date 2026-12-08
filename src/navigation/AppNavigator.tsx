@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import { useShareIntentContext } from 'expo-share-intent';
@@ -12,7 +13,13 @@ import { isDocOnlyRole, LocalUploadAsset } from '../types';
 import { ensureExtension, inferMimeType } from '../utils/fileHelper';
 import { LoginScreen } from '../screens/LoginScreen';
 import { JobViewScreen } from '../screens/JobViewScreen';
+import { JobDetailsScreen, JobDetailsRouteParams } from '../screens/JobDetailsScreen';
 import { DocumentsScreen } from '../screens/DocumentsScreen';
+
+type JobViewStackParamList = {
+  JobViewList: undefined;
+  JobDetails: JobDetailsRouteParams;
+};
 
 type RootTabParamList = {
   JobView: undefined;
@@ -20,7 +27,24 @@ type RootTabParamList = {
 };
 
 const Tab = createBottomTabNavigator<RootTabParamList>();
+const JobStack = createNativeStackNavigator<JobViewStackParamList>();
 const navigationRef = createNavigationContainerRef<RootTabParamList>();
+
+const WhatsAppJumpContext = createContext<
+  ((clientId: string, presetDocName?: string) => void) | undefined
+>(undefined);
+
+const JobDetailsRouteScreen: React.FC = () => {
+  const openWhatsApp = useContext(WhatsAppJumpContext);
+  return <JobDetailsScreen onOpenWhatsAppImportForClient={openWhatsApp} />;
+};
+
+const JobViewStackNavigator: React.FC = () => (
+  <JobStack.Navigator screenOptions={{ headerShown: false }}>
+    <JobStack.Screen name="JobViewList" component={JobViewScreen} />
+    <JobStack.Screen name="JobDetails" component={JobDetailsRouteScreen} />
+  </JobStack.Navigator>
+);
 
 export const AppNavigator: React.FC = () => {
   const { isAuthenticated, isLoading, user } = useAuth();
@@ -68,13 +92,13 @@ export const AppNavigator: React.FC = () => {
     }
   }, [isAuthenticated, incomingAssets]);
 
-  const handleClearSharedAssets = () => {
+  const handleClearSharedAssets = useCallback(() => {
     lastShareSignature.current = '';
     resetShareIntent();
     setWpLaunchSignal(null);
-  };
+  }, [resetShareIntent]);
 
-  const handleOpenWhatsAppForClient = (clientId: string, presetDocName?: string) => {
+  const handleOpenWhatsAppForClient = useCallback((clientId: string, presetDocName?: string) => {
     setWpLaunchSignal({
       nonce: Date.now(),
       clientId,
@@ -83,7 +107,7 @@ export const AppNavigator: React.FC = () => {
     if (navigationRef.isReady()) {
       navigationRef.navigate('Documents');
     }
-  };
+  }, []);
 
   if (isLoading) {
     return (
@@ -106,65 +130,67 @@ export const AppNavigator: React.FC = () => {
   const docOnly = isDocOnlyRole(user?.role);
 
   return (
-    <NavigationContainer ref={navigationRef}>
-      <StatusBar style={isDark ? 'light' : 'dark'} />
-      <Tab.Navigator
-        initialRouteName={docOnly ? 'Documents' : 'JobView'}
-        screenOptions={({ route }) => ({
-          headerShown: false,
-          tabBarActiveTintColor: colors.brand,
-          tabBarInactiveTintColor: colors.textMuted,
-          tabBarStyle: {
-            backgroundColor: colors.card,
-            borderTopColor: colors.border,
-            // Edge-to-edge Android places the system navigation controls in
-            // this area. Keep the tabs above them on gesture and 3-button nav.
-            height: 62 + insets.bottom,
-            paddingBottom: Math.max(insets.bottom, 8),
-            paddingTop: 6,
-          },
-          tabBarLabelStyle: {
-            fontSize: 12,
-            fontWeight: '700',
-          },
-          tabBarIcon: ({ focused, color, size }) => {
-            if (route.name === 'JobView') {
+    <WhatsAppJumpContext.Provider value={handleOpenWhatsAppForClient}>
+      <NavigationContainer ref={navigationRef}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <Tab.Navigator
+          initialRouteName={docOnly ? 'Documents' : 'JobView'}
+          screenOptions={({ route }) => ({
+            headerShown: false,
+            tabBarActiveTintColor: colors.brand,
+            tabBarInactiveTintColor: colors.textMuted,
+            tabBarStyle: {
+              backgroundColor: colors.card,
+              borderTopColor: colors.border,
+              // Edge-to-edge Android places the system navigation controls in
+              // this area. Keep the tabs above them on gesture and 3-button nav.
+              height: 62 + insets.bottom,
+              paddingBottom: Math.max(insets.bottom, 8),
+              paddingTop: 6,
+            },
+            tabBarLabelStyle: {
+              fontSize: 12,
+              fontWeight: '700',
+            },
+            tabBarIcon: ({ focused, color, size }) => {
+              if (route.name === 'JobView') {
+                return (
+                  <Ionicons
+                    name={focused ? 'briefcase' : 'briefcase-outline'}
+                    size={size}
+                    color={color}
+                  />
+                );
+              }
               return (
                 <Ionicons
-                  name={focused ? 'briefcase' : 'briefcase-outline'}
+                  name={focused ? 'folder-open' : 'folder-open-outline'}
                   size={size}
                   color={color}
                 />
               );
-            }
-            return (
-              <Ionicons
-                name={focused ? 'folder-open' : 'folder-open-outline'}
-                size={size}
-                color={color}
-              />
-            );
-          },
-        })}
-      >
-        {!docOnly && (
-          <Tab.Screen name="JobView" options={{ title: 'Job View' }}>
-            {() => (
-              <JobViewScreen onOpenWhatsAppImportForClient={handleOpenWhatsAppForClient} />
-            )}
-          </Tab.Screen>
-        )}
-
-        <Tab.Screen name="Documents" options={{ title: 'Documents' }}>
-          {() => (
-            <DocumentsScreen
-              wpLaunchSignal={wpLaunchSignal}
-              onClearSharedAssets={handleClearSharedAssets}
+            },
+          })}
+        >
+          {!docOnly && (
+            <Tab.Screen
+              name="JobView"
+              options={{ title: 'Job View' }}
+              component={JobViewStackNavigator}
             />
           )}
-        </Tab.Screen>
-      </Tab.Navigator>
-    </NavigationContainer>
+
+          <Tab.Screen name="Documents" options={{ title: 'Documents' }}>
+            {() => (
+              <DocumentsScreen
+                wpLaunchSignal={wpLaunchSignal}
+                onClearSharedAssets={handleClearSharedAssets}
+              />
+            )}
+          </Tab.Screen>
+        </Tab.Navigator>
+      </NavigationContainer>
+    </WhatsAppJumpContext.Provider>
   );
 };
 

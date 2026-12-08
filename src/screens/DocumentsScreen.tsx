@@ -7,10 +7,10 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -27,7 +27,6 @@ import {
   formatDate,
   formatFileSize,
 } from '../utils/fileHelper';
-import { AppHeader } from '../components/common/AppHeader';
 import { FilterPickerModal, PickerOption } from '../components/common/FilterPickerModal';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { AddDocumentsModal } from '../components/documents/AddDocumentsModal';
@@ -41,7 +40,11 @@ import {
 } from '../components/documents/DocumentActionModals';
 import { WhatsAppImportModal } from '../components/documents/WhatsAppImportModal';
 
-type WorkflowStage = 'All' | 'available' | 'pending_check' | 'ready_to_request' | 'requested';
+type WorkflowStage = 'All' | 'available' | 'not_available' | 'ready_to_request' | 'requested';
+
+const PAGE_SIZE = 20;
+
+const normalizeDocName = (val?: string | null) => (val || '').trim().toLowerCase();
 
 const getWorkflowState = (
   doc: ClientDocumentRecord
@@ -80,22 +83,12 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
   const [selectedClientId, setSelectedClientId] = useState('');
   const [clientPickerOpen, setClientPickerOpen] = useState(false);
 
-  const [documents, setDocuments] = useState<ClientDocumentRecord[]>([]);
-  const [loadingDocs, setLoadingDocs] = useState(true);
+  const [realClientDocs, setRealClientDocs] = useState<ClientDocumentRecord[]>([]);
+  const [requiredDocNames, setRequiredDocNames] = useState<string[]>([]);
+  const [loadingDocs, setLoadingDocs] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [stats, setStats] = useState({
-    total: 0,
-    filteredTotal: 0,
-    available: 0,
-    notAvailable: 0,
-    pendingCheck: 0,
-    readyToRequest: 0,
-    requested: 0,
-  });
 
-  const [search, setSearch] = useState('');
   const [filterCategoryId, setFilterCategoryId] = useState('All');
   const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
   const [workflowStage, setWorkflowStage] = useState<WorkflowStage>('All');
@@ -112,7 +105,6 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
   const [openingId, setOpeningId] = useState<string | null>(null);
 
   // Document Types tab
-  const [typeSearch, setTypeSearch] = useState('');
   const [typeModalOpen, setTypeModalOpen] = useState(false);
   const [editingType, setEditingType] = useState<DocumentTypeOption | null>(null);
 
@@ -150,30 +142,68 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
 
   const loadDocuments = useCallback(
     async (isPull = false) => {
+      if (!selectedClientId) {
+        setRealClientDocs([]);
+        setRequiredDocNames([]);
+        setLoadingDocs(false);
+        setRefreshing(false);
+        return;
+      }
+
       try {
         if (isPull) setRefreshing(true);
         else setLoadingDocs(true);
-        const params = new URLSearchParams();
-        params.set('page', String(page));
-        params.set('limit', '20');
-        if (selectedClientId) params.set('clientId', selectedClientId);
-        if (filterCategoryId !== 'All') params.set('categoryId', filterCategoryId);
-        if (workflowStage !== 'All') params.set('workflowStage', workflowStage);
-        if (search.trim()) params.set('search', search.trim());
 
-        const res = await api.get(`/documents?${params.toString()}`);
-        const data = res.data?.data;
-        setDocuments(data?.documents || []);
-        setTotalPages(data?.pagination?.pages || 1);
-        setStats({
-          total: data?.stats?.total ?? data?.pagination?.total ?? 0,
-          filteredTotal: data?.stats?.filteredTotal ?? data?.pagination?.total ?? 0,
-          available: data?.stats?.available ?? 0,
-          notAvailable: data?.stats?.notAvailable ?? 0,
-          pendingCheck: data?.stats?.pendingCheck ?? 0,
-          readyToRequest: data?.stats?.readyToRequest ?? 0,
-          requested: data?.stats?.requested ?? 0,
-        });
+        const [docsRes, mappingsRes, jobsRes] = await Promise.all([
+          api.get(`/documents?clientId=${encodeURIComponent(selectedClientId)}&limit=500`),
+          api
+            .get(`/client-work-mappings?clientId=${encodeURIComponent(selectedClientId)}&limit=100`)
+            .catch(() => null),
+          api
+            .get(`/jobs?clientId=${encodeURIComponent(selectedClientId)}&limit=100`)
+            .catch(() => null),
+        ]);
+
+        const docs: ClientDocumentRecord[] = docsRes.data?.data?.documents || [];
+        const reqMap = new Map<string, string>();
+        const pushReqName = (raw?: string | null) => {
+          const clean = (raw || '').trim();
+          if (!clean) return;
+          const key = clean.toLowerCase();
+          if (!reqMap.has(key)) reqMap.set(key, clean);
+        };
+
+        const mappings = mappingsRes?.data?.data?.mappings || mappingsRes?.data?.data || [];
+        if (Array.isArray(mappings)) {
+          for (const m of mappings) {
+            if (Array.isArray(m?.works)) {
+              for (const w of m.works) {
+                if (Array.isArray(w?.defaultDocuments)) {
+                  for (const d of w.defaultDocuments) pushReqName(d);
+                }
+              }
+            }
+          }
+        }
+
+        const jobs = jobsRes?.data?.data?.jobs || [];
+        if (Array.isArray(jobs)) {
+          for (const j of jobs) {
+            if (Array.isArray(j?.works)) {
+              for (const w of j.works) {
+                if (Array.isArray(w?.defaultDocuments)) {
+                  for (const d of w.defaultDocuments) pushReqName(d);
+                }
+              }
+            }
+            if (Array.isArray(j?.workMasterId?.defaultDocuments)) {
+              for (const d of j.workMasterId.defaultDocuments) pushReqName(d);
+            }
+          }
+        }
+
+        setRealClientDocs(docs);
+        setRequiredDocNames(Array.from(reqMap.values()));
       } catch (err: any) {
         Alert.alert('Error', err?.response?.data?.message || 'Could not load documents');
       } finally {
@@ -181,7 +211,7 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
         setRefreshing(false);
       }
     },
-    [selectedClientId, page, filterCategoryId, workflowStage, search]
+    [selectedClientId]
   );
 
   useEffect(() => {
@@ -195,16 +225,119 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
     [clients, selectedClientId]
   );
 
+  const mergedClientDocs: ClientDocumentRecord[] = useMemo(() => {
+    if (!selectedClientId) return [];
+    const existingNames = new Set<string>();
+    for (const d of realClientDocs) {
+      const k1 = normalizeDocName(d.documentName);
+      const k2 = normalizeDocName(d.categoryId?.name);
+      if (k1) existingNames.add(k1);
+      if (k2) existingNames.add(k2);
+    }
+
+    const clientRef = selectedClientObj
+      ? {
+          _id: selectedClientObj._id,
+          name: selectedClientObj.name,
+          businessName: selectedClientObj.businessName,
+          clientCode: selectedClientObj.clientCode,
+          pan: selectedClientObj.pan,
+          email: selectedClientObj.email,
+          mobile: selectedClientObj.mobile,
+        }
+      : { _id: selectedClientId, name: 'Client' };
+
+    const missingVirtual: ClientDocumentRecord[] = requiredDocNames
+      .filter((reqName) => !existingNames.has(normalizeDocName(reqName)))
+      .map((reqName) => ({
+        _id: `required:${reqName}`,
+        clientId: clientRef,
+        documentName: reqName,
+        availabilityStatus: 'Not Available',
+        internalCheckStatus: null,
+        emailRequestedAt: null,
+        description: 'Required for client work · Upload pending',
+        isVirtualMissing: true,
+      }));
+
+    return [...realClientDocs, ...missingVirtual];
+  }, [selectedClientId, selectedClientObj, realClientDocs, requiredDocNames]);
+
+  const categoryScopedDocs = useMemo(() => {
+    if (filterCategoryId === 'All') return mergedClientDocs;
+    const selectedTypeName = normalizeDocName(
+      docTypes.find((d) => d._id === filterCategoryId)?.name
+    );
+    return mergedClientDocs.filter(
+      (doc) =>
+        doc.categoryId?._id === filterCategoryId ||
+        (Boolean(selectedTypeName) && normalizeDocName(getDocDisplayName(doc)) === selectedTypeName)
+    );
+  }, [mergedClientDocs, filterCategoryId, docTypes]);
+
+  const stats = useMemo(() => {
+    let available = 0;
+    let pendingCheck = 0;
+    let readyToRequest = 0;
+    let requested = 0;
+    for (const doc of categoryScopedDocs) {
+      const st = getWorkflowState(doc);
+      if (st === 'available') available += 1;
+      else if (st === 'requested') requested += 1;
+      else if (st === 'ready_to_request') readyToRequest += 1;
+      else pendingCheck += 1;
+    }
+    const total = categoryScopedDocs.length;
+    return {
+      total,
+      filteredTotal: total,
+      available,
+      notAvailable: total - available,
+      pendingCheck,
+      readyToRequest,
+      requested,
+    };
+  }, [categoryScopedDocs]);
+
+  const filteredDocuments = useMemo(() => {
+    if (workflowStage === 'All') return categoryScopedDocs;
+    if (workflowStage === 'available') {
+      return categoryScopedDocs.filter((d) => getWorkflowState(d) === 'available');
+    }
+    if (workflowStage === 'not_available') {
+      return categoryScopedDocs.filter((d) => getWorkflowState(d) !== 'available');
+    }
+    if (workflowStage === 'ready_to_request') {
+      return categoryScopedDocs.filter((d) => getWorkflowState(d) === 'ready_to_request');
+    }
+    if (workflowStage === 'requested') {
+      return categoryScopedDocs.filter((d) => getWorkflowState(d) === 'requested');
+    }
+    return categoryScopedDocs;
+  }, [categoryScopedDocs, workflowStage]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredDocuments.length / PAGE_SIZE));
+  const documents = useMemo(
+    () => filteredDocuments.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+    [filteredDocuments, page]
+  );
+
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
+
   const clientPickerOptions: PickerOption[] = useMemo(
     () => [
-      { value: '', label: 'All Clients', subtitle: 'Firm-wide document tracker' },
+      ...(selectedClientId
+        ? [{ value: '', label: 'Clear Client Selection', subtitle: 'Hide client documents' }]
+        : []),
       ...clients.map((c) => ({
         value: c._id,
         label: c.businessName || c.name,
         subtitle: [c.pan ? `PAN: ${c.pan}` : null, c.clientCode].filter(Boolean).join(' · '),
       })),
     ],
-    [clients]
+    [clients, selectedClientId]
   );
 
   const categoryPickerOptions: PickerOption[] = useMemo(
@@ -302,6 +435,8 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
     const stageBadge =
       stage === 'available'
         ? { label: 'Available', tone: 'emerald' as const }
+        : doc.isVirtualMissing
+        ? { label: 'Missing', tone: 'rose' as const }
         : stage === 'requested'
         ? { label: 'Requested', tone: 'indigo' as const }
         : stage === 'ready_to_request'
@@ -407,7 +542,7 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
             </>
           )}
 
-          {stage === 'pending_check' && (
+          {stage === 'pending_check' && !doc.isVirtualMissing && (
             <>
               <TouchableOpacity
                 onPress={() => handleCheckInternally(doc)}
@@ -422,6 +557,29 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
               >
                 <Ionicons name="cloud-upload-outline" size={14} color={colors.brand} />
                 <Text style={[styles.pillBtnText, { color: colors.brandText }]}>Upload</Text>
+              </TouchableOpacity>
+            </>
+          )}
+
+          {doc.isVirtualMissing && (
+            <>
+              <TouchableOpacity
+                onPress={() => setUploadDoc(doc)}
+                style={[styles.pillBtn, { backgroundColor: colors.brand, borderColor: colors.brand }]}
+              >
+                <Ionicons name="cloud-upload-outline" size={14} color="#FFFFFF" />
+                <Text style={[styles.pillBtnText, { color: '#FFFFFF' }]}>Upload</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  setWpInitialClientId(doc.clientId?._id || selectedClientId);
+                  setWpPresetDocName(getDocDisplayName(doc));
+                  setWpImportOpen(true);
+                }}
+                style={[styles.pillBtn, { backgroundColor: colors.whatsappBg, borderColor: colors.whatsappBorder }]}
+              >
+                <Ionicons name="logo-whatsapp" size={14} color={colors.whatsappDark} />
+                <Text style={[styles.pillBtnText, { color: colors.whatsappDark }]}>Import WP</Text>
               </TouchableOpacity>
             </>
           )}
@@ -463,45 +621,39 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
             </>
           )}
 
-          <TouchableOpacity
-            onPress={() => setEditDoc(doc)}
-            style={[styles.iconAction, { backgroundColor: colors.bg, borderColor: colors.border }]}
-          >
-            <Ionicons name="create-outline" size={15} color={colors.textSecondary} />
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => handleDeleteDoc(doc)}
-            style={[styles.iconAction, { backgroundColor: colors.roseBg, borderColor: colors.roseBorder }]}
-          >
-            <Ionicons name="trash-outline" size={15} color={colors.rose} />
-          </TouchableOpacity>
+          {!doc.isVirtualMissing && (
+            <>
+              <TouchableOpacity
+                onPress={() => setEditDoc(doc)}
+                style={[styles.iconAction, { backgroundColor: colors.bg, borderColor: colors.border }]}
+              >
+                <Ionicons name="create-outline" size={15} color={colors.textSecondary} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => handleDeleteDoc(doc)}
+                style={[styles.iconAction, { backgroundColor: colors.roseBg, borderColor: colors.roseBorder }]}
+              >
+                <Ionicons name="trash-outline" size={15} color={colors.rose} />
+              </TouchableOpacity>
+            </>
+          )}
         </View>
       </View>
     );
   };
 
-  const filteredDocTypes = useMemo(
-    () =>
-      docTypes.filter((d) =>
-        d.name.toLowerCase().includes(typeSearch.trim().toLowerCase())
-      ),
-    [docTypes, typeSearch]
-  );
-
   return (
     <View style={[styles.screen, { backgroundColor: colors.bg }]}>
-      <AppHeader
-        title="Documents"
-        subtitle={
-          selectedClientObj
-            ? `${selectedClientObj.businessName || selectedClientObj.name} Vault`
-            : 'Client Vault & WhatsApp Import'
-        }
-      />
+      <SafeAreaView
+        edges={['top']}
+        style={[styles.simpleHeader, { backgroundColor: colors.card, borderBottomColor: colors.border }]}
+      >
+        <Text style={[styles.simpleHeaderTitle, { color: colors.textPrimary }]}>Documents</Text>
+      </SafeAreaView>
 
-      {/* Segmented Sub-tabs + Primary Actions */}
-      <View style={[styles.topBar, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
-        {isAdmin && (
+      {/* Segmented Sub-tabs (Admin) */}
+      {isAdmin && (
+        <View style={[styles.topBar, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
           <View style={[styles.tabSwitcher, { backgroundColor: colors.bg, borderColor: colors.border }]}>
             <TouchableOpacity
               onPress={() => setActiveTab('vault')}
@@ -536,46 +688,15 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
               </Text>
             </TouchableOpacity>
           </View>
-        )}
-
-        {activeTab === 'vault' && (
-          <View style={styles.ctaRow}>
-            <TouchableOpacity
-              onPress={() => setAddDocsOpen(true)}
-              style={[styles.ctaBtn, { backgroundColor: colors.brand }]}
-            >
-              <Ionicons name="cloud-upload-outline" size={17} color="#FFFFFF" />
-              <Text style={styles.ctaText}>Upload Documents</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => {
-                setWpInitialClientId(selectedClientId);
-                setWpPresetDocName('');
-                setWpImportOpen(true);
-              }}
-              style={[styles.ctaBtn, { backgroundColor: colors.whatsappDark }]}
-            >
-              <Ionicons name="logo-whatsapp" size={17} color="#FFFFFF" />
-              <Text style={styles.ctaText}>Import from WP</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-      </View>
+        </View>
+      )}
 
       {activeTab === 'types' ? (
         <View style={styles.flex}>
           <View style={[styles.typeToolbar, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
-            <View style={[styles.searchBox, { backgroundColor: colors.bg, borderColor: colors.border }]}>
-              <Ionicons name="search" size={16} color={colors.textMuted} />
-              <TextInput
-                value={typeSearch}
-                onChangeText={setTypeSearch}
-                placeholder="Search document types..."
-                placeholderTextColor={colors.textMuted}
-                style={[styles.searchInput, { color: colors.textPrimary }]}
-              />
-            </View>
+            <Text style={[styles.typeToolbarTitle, { color: colors.textSecondary }]}>
+              Configured Document Types ({docTypes.length})
+            </Text>
             <TouchableOpacity
               onPress={() => {
                 setEditingType(null);
@@ -594,7 +715,7 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
             </View>
           ) : (
             <FlatList
-              data={filteredDocTypes}
+              data={docTypes}
               keyExtractor={(item) => item._id}
               contentContainerStyle={styles.listContent}
               renderItem={({ item }) => (
@@ -643,7 +764,7 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
                 <Text numberOfLines={1} style={[styles.folderBtnText, { color: colors.textPrimary }]}>
                   {selectedClientObj
                     ? selectedClientObj.businessName || selectedClientObj.name
-                    : `All Clients (${clients.length})`}
+                    : 'Select Client'}
                 </Text>
                 <Ionicons name="chevron-down" size={15} color={colors.textMuted} />
               </TouchableOpacity>
@@ -661,6 +782,28 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
               </TouchableOpacity>
             </View>
 
+            <View style={styles.ctaRow}>
+              <TouchableOpacity
+                onPress={() => setAddDocsOpen(true)}
+                style={[styles.ctaBtn, { backgroundColor: colors.brand }]}
+              >
+                <Ionicons name="cloud-upload-outline" size={17} color="#FFFFFF" />
+                <Text style={styles.ctaText}>Upload Documents</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => {
+                  setWpInitialClientId(selectedClientId);
+                  setWpPresetDocName('');
+                  setWpImportOpen(true);
+                }}
+                style={[styles.ctaBtn, { backgroundColor: colors.whatsappDark }]}
+              >
+                <Ionicons name="logo-whatsapp" size={17} color="#FFFFFF" />
+                <Text style={styles.ctaText}>Import from WP</Text>
+              </TouchableOpacity>
+            </View>
+
             {selectedClientObj && stats.total > 0 && (
               <View style={[styles.readyBarWrap, { backgroundColor: colors.bg, borderColor: colors.border }]}>
                 <View style={styles.readyTextRow}>
@@ -675,70 +818,72 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
               </View>
             )}
 
-            <View style={[styles.searchBox, { backgroundColor: colors.bg, borderColor: colors.border }]}>
-              <Ionicons name="search" size={16} color={colors.textMuted} />
-              <TextInput
-                value={search}
-                onChangeText={(txt) => {
-                  setSearch(txt);
-                  setPage(1);
-                }}
-                placeholder="Search document name, filename, or remarks..."
-                placeholderTextColor={colors.textMuted}
-                style={[styles.searchInput, { color: colors.textPrimary }]}
-              />
-              {search.length > 0 && (
-                <TouchableOpacity onPress={() => setSearch('')}>
-                  <Ionicons name="close-circle" size={16} color={colors.textMuted} />
-                </TouchableOpacity>
-              )}
-            </View>
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.stagePills}
-            >
-              {(
-                [
-                  { key: 'All', label: `All (${stats.total})` },
-                  { key: 'available', label: `Available (${stats.available})` },
-                  { key: 'pending_check', label: `Pending (${stats.pendingCheck})` },
-                  { key: 'ready_to_request', label: `Ready to Email (${stats.readyToRequest})` },
-                  { key: 'requested', label: `Requested (${stats.requested})` },
-                ] as { key: WorkflowStage; label: string }[]
-              ).map((pill) => {
-                const active = workflowStage === pill.key;
-                return (
-                  <TouchableOpacity
-                    key={pill.key}
-                    onPress={() => {
-                      setWorkflowStage(pill.key);
-                      setPage(1);
-                    }}
-                    style={[
-                      styles.stagePill,
-                      {
-                        backgroundColor: active ? colors.brand : colors.bg,
-                        borderColor: active ? colors.brand : colors.border,
-                      },
-                    ]}
-                  >
-                    <Text
+            {Boolean(selectedClientId) && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.stagePills}
+              >
+                {(
+                  [
+                    { key: 'All', label: `All (${stats.total})` },
+                    { key: 'available', label: `Uploaded (${stats.available})` },
+                    { key: 'not_available', label: `Pending to Upload (${stats.notAvailable})` },
+                    { key: 'ready_to_request', label: `Ready to Email (${stats.readyToRequest})` },
+                    { key: 'requested', label: `Requested (${stats.requested})` },
+                  ] as { key: WorkflowStage; label: string }[]
+                ).map((pill) => {
+                  const active = workflowStage === pill.key;
+                  return (
+                    <TouchableOpacity
+                      key={pill.key}
+                      onPress={() => {
+                        setWorkflowStage(pill.key);
+                        setPage(1);
+                      }}
                       style={[
-                        styles.stagePillText,
-                        { color: active ? '#FFFFFF' : colors.textSecondary },
+                        styles.stagePill,
+                        {
+                          backgroundColor: active ? colors.brand : colors.bg,
+                          borderColor: active ? colors.brand : colors.border,
+                        },
                       ]}
                     >
-                      {pill.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
+                      <Text
+                        style={[
+                          styles.stagePillText,
+                          { color: active ? '#FFFFFF' : colors.textSecondary },
+                        ]}
+                      >
+                        {pill.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
           </View>
 
-          {loadingDocs ? (
+          {!selectedClientId ? (
+            <View style={styles.listContent}>
+              <View style={[styles.emptyBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                <Ionicons name="folder-open-outline" size={38} color={colors.brand} />
+                <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
+                  Select a Client First
+                </Text>
+                <Text style={[styles.emptyDesc, { color: colors.textMuted }]}>
+                  Choose a client to view their All, Uploaded, and Pending to Upload documents.
+                </Text>
+                <TouchableOpacity
+                  onPress={() => setClientPickerOpen(true)}
+                  style={[styles.selectClientCta, { backgroundColor: colors.brand }]}
+                >
+                  <Ionicons name="business-outline" size={16} color="#FFFFFF" />
+                  <Text style={styles.ctaText}>Select Client</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : loadingDocs ? (
             <View style={styles.center}>
               <ActivityIndicator size="large" color={colors.brand} />
               <Text style={[styles.docMeta, { color: colors.textMuted }]}>Loading vault...</Text>
@@ -809,6 +954,7 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
         selectedValue={selectedClientId}
         onSelect={(val) => {
           setSelectedClientId(val);
+          setWorkflowStage('All');
           setPage(1);
         }}
         onClose={() => setClientPickerOpen(false)}
@@ -890,6 +1036,16 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   screen: { flex: 1 },
+  simpleHeader: {
+    borderBottomWidth: 1,
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+  },
+  simpleHeaderTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+  },
   topBar: {
     borderBottomWidth: 1,
     paddingHorizontal: 14,
@@ -946,17 +1102,6 @@ const styles = StyleSheet.create({
   readyPct: { fontSize: 11.5, fontWeight: '800' },
   progressTrack: { height: 5, borderRadius: 999, overflow: 'hidden' },
   progressFill: { height: '100%', backgroundColor: '#10B981', borderRadius: 999 },
-  searchBox: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 11,
-    paddingVertical: 8,
-  },
-  searchInput: { flex: 1, fontSize: 13, padding: 0 },
   stagePills: { gap: 7 },
   stagePill: {
     paddingHorizontal: 11,
@@ -1025,10 +1170,12 @@ const styles = StyleSheet.create({
   typeToolbar: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 8,
     padding: 12,
     borderBottomWidth: 1,
   },
+  typeToolbarTitle: { fontSize: 12.5, fontWeight: '700' },
   addTypeBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1057,6 +1204,15 @@ const styles = StyleSheet.create({
   },
   emptyTitle: { fontSize: 15, fontWeight: '700' },
   emptyDesc: { fontSize: 12.5, textAlign: 'center' },
+  selectClientCta: {
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 11,
+  },
   paginationRow: {
     flexDirection: 'row',
     alignItems: 'center',

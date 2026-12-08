@@ -96,6 +96,7 @@ export interface ClientDocumentRecord {
   uploadedBy?: { _id: string; name: string } | null;
   createdAt?: string;
   updatedAt?: string;
+  isVirtualMissing?: boolean;
 }
 
 export interface LocalUploadAsset {
