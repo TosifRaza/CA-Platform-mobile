@@ -10,7 +10,6 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -27,6 +26,7 @@ import {
   formatDate,
   formatFileSize,
 } from '../utils/fileHelper';
+import { AppHeader } from '../components/common/AppHeader';
 import { FilterPickerModal, PickerOption } from '../components/common/FilterPickerModal';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { AddDocumentsModal } from '../components/documents/AddDocumentsModal';
@@ -351,6 +351,17 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
   const completionPct =
     stats.total > 0 ? Math.round((stats.available / stats.total) * 100) : 0;
 
+  const headerSubtitle = useMemo(() => {
+    if (activeTab === 'types') {
+      return `${docTypes.length} ${docTypes.length === 1 ? 'Type' : 'Types'} · Document Master`;
+    }
+    if (selectedClientObj) {
+      const clientLabel = selectedClientObj.businessName || selectedClientObj.name;
+      return `${clientLabel} · ${stats.available}/${stats.total} Ready`;
+    }
+    return `${clients.length} ${clients.length === 1 ? 'Client' : 'Clients'} · Document Vault`;
+  }, [activeTab, docTypes.length, selectedClientObj, stats.available, stats.total, clients.length]);
+
   const handleOpenOrShare = async (doc: ClientDocumentRecord, mode: 'preview' | 'share') => {
     try {
       setOpeningId(doc._id);
@@ -644,12 +655,7 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.bg }]}>
-      <SafeAreaView
-        edges={['top']}
-        style={[styles.simpleHeader, { backgroundColor: colors.card, borderBottomColor: colors.border }]}
-      >
-        <Text style={[styles.simpleHeaderTitle, { color: colors.textPrimary }]}>Documents</Text>
-      </SafeAreaView>
+      <AppHeader title="Documents" subtitle={headerSubtitle} icon="folder-open" />
 
       {/* Segmented Sub-tabs (Admin) */}
       {isAdmin && (
@@ -662,6 +668,11 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
                 activeTab === 'vault' && { backgroundColor: colors.brand },
               ]}
             >
+              <Ionicons
+                name="folder-outline"
+                size={14}
+                color={activeTab === 'vault' ? '#FFFFFF' : colors.textSecondary}
+              />
               <Text
                 style={[
                   styles.subTabText,
@@ -678,6 +689,11 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
                 activeTab === 'types' && { backgroundColor: colors.brand },
               ]}
             >
+              <Ionicons
+                name="layers-outline"
+                size={14}
+                color={activeTab === 'types' ? '#FFFFFF' : colors.textSecondary}
+              />
               <Text
                 style={[
                   styles.subTabText,
@@ -1036,16 +1052,6 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   screen: { flex: 1 },
-  simpleHeader: {
-    borderBottomWidth: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 11,
-  },
-  simpleHeaderTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    letterSpacing: -0.3,
-  },
   topBar: {
     borderBottomWidth: 1,
     paddingHorizontal: 14,
@@ -1059,7 +1065,15 @@ const styles = StyleSheet.create({
     padding: 3,
     gap: 4,
   },
-  subTab: { flex: 1, paddingVertical: 8, borderRadius: 9, alignItems: 'center' },
+  subTab: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    borderRadius: 9,
+  },
   subTabText: { fontSize: 12.5, fontWeight: '700' },
   ctaRow: { flexDirection: 'row', gap: 9 },
   ctaBtn: {

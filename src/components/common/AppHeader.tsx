@@ -8,9 +8,14 @@ import { useTheme } from '../../context/ThemeContext';
 interface AppHeaderProps {
   title: string;
   subtitle?: string;
+  icon?: keyof typeof Ionicons.glyphMap;
 }
 
-export const AppHeader: React.FC<AppHeaderProps> = ({ title, subtitle }) => {
+export const AppHeader: React.FC<AppHeaderProps> = ({
+  title,
+  subtitle,
+  icon = 'briefcase',
+}) => {
   const { user, organization, logout } = useAuth();
   const { isDark, colors, toggleTheme } = useTheme();
 
@@ -26,7 +31,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ title, subtitle }) => {
       <View style={styles.row}>
         <View style={styles.brandWrap}>
           <View style={[styles.logoBox, { backgroundColor: colors.brand }]}>
-            <Ionicons name="briefcase" size={18} color="#FFFFFF" />
+            <Ionicons name={icon} size={18} color="#FFFFFF" />
           </View>
           <View style={styles.titleWrap}>
             <Text numberOfLines={1} style={[styles.title, { color: colors.textPrimary }]}>
