@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  ImageBackground,
+  Linking,
   ScrollView,
   StyleSheet,
   Text,
@@ -15,7 +17,7 @@ import { useNavigation, useRoute } from '@react-navigation/native';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { EmployeeItem, isAdminRole } from '../types';
+import { EmployeeItem, isAdminRole, normalizeJobType } from '../types';
 import { formatDate, formatDateTime } from '../utils/fileHelper';
 import {
   getJobDocuments,
@@ -29,8 +31,12 @@ import {
   getJobStatusTone,
 } from '../utils/jobStatusHelper';
 import { StatusBadge } from '../components/common/StatusBadge';
+import { ScreenBackground } from '../components/common/ScreenBackground';
+import { WorkPathBadge } from '../components/common/WorkPathBadge';
 import { ClientDocumentsPanel } from '../components/documents/ClientDocumentsPanel';
 import { TransferJobModal } from '../components/jobs/TransferJobModal';
+
+const HEADER_BG = require('../../assets/ca-header-bg.jpg');
 
 export type JobDetailTab = 'overview' | 'dates' | 'docs' | 'team' | 'activity' | 'submission';
 
@@ -38,6 +44,7 @@ export interface JobDetailsRouteParams {
   job: any;
   allEmployees: EmployeeItem[];
   initialTab?: JobDetailTab;
+  openAssignInitially?: boolean;
 }
 
 interface JobDetailsScreenProps {
@@ -50,7 +57,7 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const { user } = useAuth();
-  const { colors } = useTheme();
+  const { isDark, colors } = useTheme();
   const isAdminOrCA = isAdminRole(user?.role);
 
   const params = (route.params || {}) as JobDetailsRouteParams;
@@ -63,6 +70,25 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
   const [completingJob, setCompletingJob] = useState(false);
   const [reopeningEmpId, setReopeningEmpId] = useState<string | null>(null);
   const [transferOpen, setTransferOpen] = useState(false);
+  const [transferFromEmpId, setTransferFromEmpId] = useState<string>('');
+
+  // Admin Team Management inside Job Details (Assign + Revoke)
+  const [showAssignPanel, setShowAssignPanel] = useState(
+    Boolean(params.openAssignInitially && isAdminOrCA && params.job?.status !== 'Completed')
+  );
+  const [assignSearch, setAssignSearch] = useState('');
+  const [selectedNewEmpIds, setSelectedNewEmpIds] = useState<string[]>([]);
+  const [assigningEmployees, setAssigningEmployees] = useState(false);
+  const [revokeTargetEmpId, setRevokeTargetEmpId] = useState<string | null>(null);
+  const [revokeReason, setRevokeReason] = useState('');
+  const [revokingEmp, setRevokingEmp] = useState(false);
+
+  // Per-work employee assignment state (for multi-work jobs)
+  const [assignWorkIds, setAssignWorkIds] = useState<string[]>([]);
+  const [scopeTargetEmpId, setScopeTargetEmpId] = useState<string | null>(null);
+  const [scopeWorkIds, setScopeWorkIds] = useState<string[]>([]);
+  const [savingScope, setSavingScope] = useState(false);
+  const [deletingJob, setDeletingJob] = useState(false);
 
   if (!job) return null;
 
@@ -70,8 +96,21 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
     job.companyName || job.clientId?.businessName || job.clientId?.name || 'Client';
   const contactClientName =
     job.clientId?.name && job.clientId.name !== companyName ? job.clientId.name : null;
-  const activePan = job.clientId?.pan || '';
+  const clientMobile = job.clientId?.mobile || job.clientId?.alternateMobile || '';
+  const clientEmail = job.clientId?.email || job.clientId?.secondaryEmail || '';
+
+  const openContactApp = async (url: string, label: string) => {
+    try {
+      await Linking.openURL(url);
+    } catch {
+      Alert.alert('Unable to Open', `No ${label.toLowerCase()} app is available on this device.`);
+    }
+  };
   const activeWorks = getJobWorks(job);
+  const allJobWorkIds = useMemo(
+    () => activeWorks.map((w: any) => String(w?._id || w?.id)).filter(Boolean),
+    [activeWorks]
+  );
   const activeDocs = getJobDocuments(job);
   const activeEmployees = getJobEmployees(job);
   const activeTransfers = Array.isArray(job.switchHistory) ? job.switchHistory : [];
@@ -151,6 +190,164 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
     }
   };
 
+  const buildWorkAssignmentsPayload = (
+    overrideEmpId?: string,
+    overrideWorkIds?: string[],
+    extraNewEmpIds: string[] = [],
+    extraNewWorkIds: string[] = []
+  ): Record<string, string[]> | undefined => {
+    if (allJobWorkIds.length <= 1) return undefined;
+    const map: Record<string, string[]> = {};
+    const assigns: any[] = Array.isArray(job.employeeAssignments) ? job.employeeAssignments : [];
+    const currentNonDocIds = activeEmployees
+      .map((e: any) => String(e._id || e.id))
+      .filter((eid) => {
+        const rec = assigns.find(
+          (a: any) => String(a.employeeId?._id || a.employeeId) === eid && a.isActive !== false
+        );
+        return rec?.assignmentType !== 'Doc Only';
+      });
+
+    for (const eid of currentNonDocIds) {
+      if (overrideEmpId && eid === overrideEmpId && overrideWorkIds) {
+        map[eid] = overrideWorkIds;
+        continue;
+      }
+      const rec = assigns.find(
+        (a: any) => String(a.employeeId?._id || a.employeeId) === eid && a.isActive !== false
+      );
+      const saved: string[] = Array.isArray(rec?.assignedWorkIds)
+        ? rec.assignedWorkIds.map(String).filter((wid: string) => allJobWorkIds.includes(wid))
+        : [];
+      map[eid] = saved.length > 0 ? saved : [...allJobWorkIds];
+    }
+
+    for (const eid of extraNewEmpIds) {
+      map[eid] = extraNewWorkIds.length > 0 ? extraNewWorkIds : [...allJobWorkIds];
+    }
+    return Object.keys(map).length > 0 ? map : undefined;
+  };
+
+  const handleAssignEmployees = async () => {
+    if (selectedNewEmpIds.length === 0) {
+      Alert.alert('Required', 'Please select at least 1 employee to assign.');
+      return;
+    }
+    try {
+      setAssigningEmployees(true);
+      const currentAssignedIds =
+        job.status === 'Unassigned'
+          ? []
+          : activeEmployees.map((e: any) => String(e._id || e.id)).filter(Boolean);
+      const nextEmployeeIds = Array.from(new Set([...currentAssignedIds, ...selectedNewEmpIds]));
+      const targetWorksForNew =
+        assignWorkIds.length > 0 ? assignWorkIds : allJobWorkIds;
+      const employeeWorkAssignments = buildWorkAssignmentsPayload(
+        undefined,
+        undefined,
+        selectedNewEmpIds,
+        targetWorksForNew
+      );
+
+      const res = await api.patch(`/jobs/${job._id}/toggle-assign`, {
+        isAssigned: true,
+        employeeIds: nextEmployeeIds,
+        employeeWorkAssignments,
+      });
+      Alert.alert('Assigned', res.data?.message || 'Employee(s) assigned successfully.');
+      setShowAssignPanel(false);
+      setAssignSearch('');
+      setSelectedNewEmpIds([]);
+      setAssignWorkIds([]);
+      await refreshJob();
+    } catch (err: any) {
+      Alert.alert('Assign Failed', err?.response?.data?.message || 'Failed to assign employee(s)');
+    } finally {
+      setAssigningEmployees(false);
+    }
+  };
+
+  const handleSaveEmployeeWorkScope = async (empId: string) => {
+    if (scopeWorkIds.length === 0) {
+      Alert.alert(
+        'Work Required',
+        'Each assigned member needs at least 1 work. Use Revoke or Transfer to remove them.'
+      );
+      return;
+    }
+    try {
+      setSavingScope(true);
+      const currentAssignedIds = activeEmployees
+        .map((e: any) => String(e._id || e.id))
+        .filter(Boolean);
+      const employeeWorkAssignments = buildWorkAssignmentsPayload(empId, scopeWorkIds);
+      const res = await api.patch(`/jobs/${job._id}/toggle-assign`, {
+        isAssigned: true,
+        employeeIds: currentAssignedIds,
+        employeeWorkAssignments,
+      });
+      Alert.alert('Updated', res.data?.message || 'Work assignment updated.');
+      setScopeTargetEmpId(null);
+      setScopeWorkIds([]);
+      await refreshJob();
+    } catch (err: any) {
+      Alert.alert('Update Failed', err?.response?.data?.message || 'Failed to update work scope');
+    } finally {
+      setSavingScope(false);
+    }
+  };
+
+  const handleDeleteJob = () => {
+    Alert.alert(
+      `Delete ${job.jobCode}?`,
+      `This will permanently remove ${job.jobCode} for ${companyName} along with its transfer history.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete Job',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              setDeletingJob(true);
+              await api.delete(`/jobs/${job._id}`);
+              Alert.alert('Deleted', `Deleted ${job.jobCode}`);
+              navigation.goBack();
+            } catch (err: any) {
+              Alert.alert('Delete Failed', err?.response?.data?.message || 'Failed to delete job');
+            } finally {
+              setDeletingJob(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleRevokeEmployee = async (empId: string, requiresReason: boolean) => {
+    if (requiresReason && revokeReason.trim().length < 3) {
+      Alert.alert(
+        'Reason Required',
+        'Please enter a reason (at least 3 characters) to revoke access.'
+      );
+      return;
+    }
+    try {
+      setRevokingEmp(true);
+      const res = await api.post(`/jobs/${job._id}/revoke-employee`, {
+        employeeId: empId,
+        reason: revokeReason.trim() || undefined,
+      });
+      Alert.alert('Revoked', res.data?.message || 'Employee assignment revoked.');
+      setRevokeTargetEmpId(null);
+      setRevokeReason('');
+      await refreshJob();
+    } catch (err: any) {
+      Alert.alert('Revoke Failed', err?.response?.data?.message || 'Failed to revoke employee');
+    } finally {
+      setRevokingEmp(false);
+    }
+  };
+
   const handleMarkJobCompleted = async (decision: 'approve' | 'revision' = 'approve') => {
     try {
       setCompletingJob(true);
@@ -183,112 +380,150 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
   ];
 
   return (
-    <SafeAreaView edges={['top']} style={[styles.safe, { backgroundColor: colors.bg }]}>
+    <View style={[styles.safe, { backgroundColor: colors.bg }]}>
       {/* Page Header */}
-      <View style={[styles.header, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
-        <View style={styles.headerTop}>
-          <TouchableOpacity
-            onPress={() => navigation.goBack()}
-            hitSlop={10}
-            style={[styles.backBtn, { backgroundColor: colors.bg, borderColor: colors.border }]}
-          >
-            <Ionicons name="arrow-back" size={20} color={colors.textPrimary} />
-          </TouchableOpacity>
+      <View style={[styles.headerWrap, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
+        <ImageBackground
+          source={HEADER_BG}
+          resizeMode="cover"
+          imageStyle={{ opacity: isDark ? 0.08 : 0.92 }}
+        >
+          <SafeAreaView edges={['top']} style={styles.header}>
+            <View style={styles.headerTop}>
+              <TouchableOpacity
+                onPress={() => navigation.goBack()}
+                hitSlop={10}
+                style={[styles.backBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+              >
+                <Ionicons name="arrow-back" size={20} color={colors.textPrimary} />
+              </TouchableOpacity>
 
-          <View style={styles.headerCenter}>
-            <View style={styles.codeBadgeRow}>
+              <View style={styles.headerCenter}>
+                <Text numberOfLines={1} style={[styles.clientTitle, { color: colors.textPrimary }]}>
+                  {companyName}
+                </Text>
+                {!!contactClientName && (
+                  <Text numberOfLines={1} style={[styles.metaLine, { color: colors.textMuted }]}>
+                    Client: {contactClientName}
+                  </Text>
+                )}
+              </View>
+
+              <View style={styles.headerRightBtns}>
+                <TouchableOpacity
+                  onPress={refreshJob}
+                  disabled={refreshing}
+                  style={[styles.backBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+                >
+                  {refreshing ? (
+                    <ActivityIndicator size="small" color={colors.brand} />
+                  ) : (
+                    <Ionicons name="refresh" size={18} color={colors.textSecondary} />
+                  )}
+                </TouchableOpacity>
+                {isAdminOrCA && (
+                  <TouchableOpacity
+                    onPress={handleDeleteJob}
+                    disabled={deletingJob}
+                    style={[styles.backBtn, { backgroundColor: colors.roseBg, borderColor: colors.roseBorder }]}
+                  >
+                    {deletingJob ? (
+                      <ActivityIndicator size="small" color={colors.rose} />
+                    ) : (
+                      <Ionicons name="trash-outline" size={17} color={colors.rose} />
+                    )}
+                  </TouchableOpacity>
+                )}
+              </View>
+            </View>
+
+            <View style={styles.headerMetaRow}>
               <View style={[styles.codeBadge, { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder }]}>
                 <Text style={[styles.codeText, { color: colors.brandText }]}>{job.jobCode}</Text>
               </View>
-              <StatusBadge label={live.label} tone={live.tone} compact />
+              <StatusBadge label={live.label} tone={live.tone} showDot compact />
+              <StatusBadge
+                label={normalizeJobType(job.jobType)}
+                tone={
+                  normalizeJobType(job.jobType) === 'In House'
+                    ? 'purple'
+                    : normalizeJobType(job.jobType) === 'Outhouse'
+                    ? 'amber'
+                    : 'slate'
+                }
+                compact
+              />
+              {!!job.period && <StatusBadge label={job.period} tone="indigo" compact />}
             </View>
-            <Text numberOfLines={2} style={[styles.clientTitle, { color: colors.textPrimary }]}>
-              {companyName}
-            </Text>
-            <Text numberOfLines={1} style={[styles.metaLine, { color: colors.textMuted }]}>
-              {[
-                contactClientName ? `Client: ${contactClientName}` : null,
-                activePan ? `PAN: ${activePan}` : null,
-                job.period ? `Period: ${job.period}` : null,
-              ]
-                .filter(Boolean)
-                .join(' · ') || job.jobType || 'Client Work'}
-            </Text>
-          </View>
 
-          <TouchableOpacity
-            onPress={refreshJob}
-            disabled={refreshing}
-            style={[styles.backBtn, { backgroundColor: colors.bg, borderColor: colors.border }]}
-          >
-            {refreshing ? (
-              <ActivityIndicator size="small" color={colors.brand} />
-            ) : (
-              <Ionicons name="refresh" size={18} color={colors.textSecondary} />
-            )}
-          </TouchableOpacity>
-        </View>
-
-        {/* Segmented Tab Bar */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.tabBar}
-        >
-          {tabs.map((tab) => {
-            const active = activeTab === tab.key;
-            return (
-              <TouchableOpacity
-                key={tab.key}
-                onPress={() => setActiveTab(tab.key)}
-                style={[
-                  styles.tabBtn,
-                  {
-                    backgroundColor: active ? colors.brand : colors.bg,
-                    borderColor: active ? colors.brand : colors.border,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name={tab.icon}
-                  size={14}
-                  color={active ? '#FFFFFF' : colors.textSecondary}
-                />
-                <Text style={[styles.tabText, { color: active ? '#FFFFFF' : colors.textSecondary }]}>
-                  {tab.label}
-                </Text>
-                {tab.count !== null && (
-                  <View
+            {/* Segmented Tab Bar */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.tabBar}
+            >
+              {tabs.map((tab) => {
+                const active = activeTab === tab.key;
+                return (
+                  <TouchableOpacity
+                    key={tab.key}
+                    onPress={() => setActiveTab(tab.key)}
                     style={[
-                      styles.tabCount,
-                      { backgroundColor: active ? 'rgba(255,255,255,0.22)' : colors.cardSecondary },
+                      styles.tabBtn,
+                      {
+                        backgroundColor: active ? colors.brand : colors.card,
+                        borderColor: active ? colors.brand : colors.border,
+                      },
                     ]}
                   >
-                    <Text
-                      style={[
-                        styles.tabCountText,
-                        { color: active ? '#FFFFFF' : colors.textSecondary },
-                      ]}
-                    >
-                      {tab.count}
+                    <Ionicons
+                      name={tab.icon}
+                      size={14}
+                      color={active ? '#FFFFFF' : colors.textSecondary}
+                    />
+                    <Text style={[styles.tabText, { color: active ? '#FFFFFF' : colors.textSecondary }]}>
+                      {tab.label}
                     </Text>
-                  </View>
-                )}
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
+                    {tab.count !== null && (
+                      <View
+                        style={[
+                          styles.tabCount,
+                          { backgroundColor: active ? 'rgba(255,255,255,0.22)' : colors.cardSecondary },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.tabCountText,
+                            { color: active ? '#FFFFFF' : colors.textSecondary },
+                          ]}
+                        >
+                          {tab.count}
+                        </Text>
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </SafeAreaView>
+        </ImageBackground>
       </View>
 
       {/* Body */}
-      <ScrollView contentContainerStyle={styles.body}>
+      <ScreenBackground>
+        <ScrollView contentContainerStyle={styles.body}>
         {activeTab === 'overview' && (
           <View style={styles.sectionGap}>
-            {/* Client & Job Summary Card */}
+            {/* Client Details Card */}
             <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <Text style={[styles.sectionHeading, { color: colors.textMuted }]}>
-                CLIENT &amp; JOB SUMMARY
-              </Text>
+              <View style={styles.sectionTitleRow}>
+                <View style={[styles.sectionIconBox, { backgroundColor: colors.brandSoft }]}>
+                  <Ionicons name="business-outline" size={13} color={colors.brand} />
+                </View>
+                <Text style={[styles.sectionHeading, { color: colors.textMuted }]}>
+                  CLIENT DETAILS
+                </Text>
+              </View>
               <View style={styles.grid2}>
                 <View style={[styles.miniCell, { backgroundColor: colors.bg }]}>
                   <Text style={[styles.miniLabel, { color: colors.textMuted }]}>Company Name</Text>
@@ -300,17 +535,63 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
                     {job.clientId?.name || companyName}
                   </Text>
                 </View>
-                <View style={[styles.miniCell, { backgroundColor: colors.bg }]}>
-                  <Text style={[styles.miniLabel, { color: colors.textMuted }]}>PAN Number</Text>
-                  <Text style={[styles.miniValue, { color: colors.textPrimary }]}>
-                    {activePan || job.clientId?.clientCode || '-'}
-                  </Text>
-                </View>
-                <View style={[styles.miniCell, { backgroundColor: colors.bg }]}>
-                  <Text style={[styles.miniLabel, { color: colors.textMuted }]}>Job Type &amp; Priority</Text>
-                  <Text style={[styles.miniValue, { color: colors.textPrimary }]}>
-                    {(job.jobType || 'Client Work')} · {(job.priority || 'Medium')}
-                  </Text>
+                <View style={[styles.miniCellFull, { backgroundColor: colors.bg }]}>
+                  <Text style={[styles.miniLabel, { color: colors.textMuted }]}>Contact Info</Text>
+                  {clientMobile || clientEmail ? (
+                    <View style={styles.contactStack}>
+                      {!!clientMobile && (
+                        <TouchableOpacity
+                          activeOpacity={0.7}
+                          accessibilityRole="link"
+                          onPress={() =>
+                            openContactApp(
+                              `tel:${clientMobile.replace(/[^\d+]/g, '') || clientMobile.trim()}`,
+                              'Phone'
+                            )
+                          }
+                          style={[
+                            styles.contactLinkRow,
+                            { backgroundColor: colors.card, borderColor: colors.border },
+                          ]}
+                        >
+                          <Ionicons name="call-outline" size={14} color={colors.brand} />
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.contactValue, { color: colors.brandText }]}
+                          >
+                            {clientMobile}
+                          </Text>
+                          <Ionicons name="open-outline" size={12} color={colors.textMuted} />
+                        </TouchableOpacity>
+                      )}
+                      {!!clientEmail && (
+                        <TouchableOpacity
+                          activeOpacity={0.7}
+                          accessibilityRole="link"
+                          onPress={() =>
+                            openContactApp(`mailto:${clientEmail.trim()}`, 'Email')
+                          }
+                          style={[
+                            styles.contactLinkRow,
+                            { backgroundColor: colors.card, borderColor: colors.border },
+                          ]}
+                        >
+                          <Ionicons name="mail-outline" size={14} color={colors.brand} />
+                          <Text
+                            numberOfLines={1}
+                            adjustsFontSizeToFit
+                            minimumFontScale={0.75}
+                            style={[styles.contactValue, { color: colors.brandText }]}
+                          >
+                            {clientEmail}
+                          </Text>
+                          <Ionicons name="open-outline" size={12} color={colors.textMuted} />
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  ) : (
+                    <Text style={[styles.miniValue, { color: colors.textPrimary }]}>-</Text>
+                  )}
                 </View>
               </View>
             </View>
@@ -319,13 +600,15 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
             <View style={styles.quickGrid}>
               <TouchableOpacity
                 onPress={() => setActiveTab('dates')}
-                style={[styles.quickTile, { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder }]}
+                style={[styles.quickTile, { backgroundColor: colors.card, borderColor: colors.border }]}
               >
                 <Ionicons name="calendar-outline" size={18} color={colors.brand} />
-                <Text style={[styles.quickTileVal, { color: colors.brandText }]}>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.quickTileVal, { color: colors.textPrimary }]}>
                   {primaryDue ? formatDate(primaryDue) : 'Dates'}
                 </Text>
-                <Text style={[styles.quickTileSub, { color: colors.textMuted }]}>Due Date</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={[styles.quickTileSub, { color: colors.textMuted }]}>
+                  Due Date
+                </Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -333,10 +616,12 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
                 style={[styles.quickTile, { backgroundColor: colors.card, borderColor: colors.border }]}
               >
                 <Ionicons name="document-text-outline" size={18} color={colors.indigo} />
-                <Text style={[styles.quickTileVal, { color: colors.textPrimary }]}>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.quickTileVal, { color: colors.textPrimary }]}>
                   {totalDocsCount} {totalDocsCount === 1 ? 'Doc' : 'Docs'}
                 </Text>
-                <Text style={[styles.quickTileSub, { color: colors.textMuted }]}>Documents</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={[styles.quickTileSub, { color: colors.textMuted }]}>
+                  Documents
+                </Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -344,18 +629,25 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
                 style={[styles.quickTile, { backgroundColor: colors.card, borderColor: colors.border }]}
               >
                 <Ionicons name="people-outline" size={18} color={colors.amber} />
-                <Text style={[styles.quickTileVal, { color: colors.textPrimary }]}>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.quickTileVal, { color: colors.textPrimary }]}>
                   {activeEmployees.length} · {activeTransfers.length}x
                 </Text>
-                <Text style={[styles.quickTileSub, { color: colors.textMuted }]}>Team &amp; Transfers</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={[styles.quickTileSub, { color: colors.textMuted }]}>
+                  Team &amp; Transfers
+                </Text>
               </TouchableOpacity>
             </View>
 
             {/* Works & Tax */}
             <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <Text style={[styles.sectionHeading, { color: colors.textMuted }]}>
-                WORK &amp; TAX ({activeWorks.length})
-              </Text>
+              <View style={styles.sectionTitleRow}>
+                <View style={[styles.sectionIconBox, { backgroundColor: colors.indigoBg }]}>
+                  <Ionicons name="briefcase-outline" size={13} color={colors.indigo} />
+                </View>
+                <Text style={[styles.sectionHeading, { color: colors.textMuted }]}>
+                  WORK &amp; TAX ({activeWorks.length})
+                </Text>
+              </View>
               {activeWorks.length > 0 ? (
                 activeWorks.map((w: any, wIdx: number) => {
                   const tax = w?.taxId && typeof w.taxId === 'object' ? w.taxId : null;
@@ -364,9 +656,7 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
                       key={w?._id || wIdx}
                       style={[styles.workItemRow, { backgroundColor: colors.bg, borderColor: colors.border }]}
                     >
-                      <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
-                        {w?.workName || 'Work'}
-                      </Text>
+                      <WorkPathBadge workName={w?.workName || 'Work'} variant="plain" />
                       <View style={styles.chipsWrap}>
                         {!!tax?.taxName && <StatusBadge label={tax.taxName} tone="blue" compact />}
                         {!!tax?.applicableFinancialYear && (
@@ -387,11 +677,18 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
             {/* Assigned Team Preview */}
             <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
               <View style={styles.rowBetween}>
-                <Text style={[styles.sectionHeading, { color: colors.textMuted }]}>
-                  ASSIGNED TEAM ({activeEmployees.length})
-                </Text>
+                <View style={styles.sectionTitleRow}>
+                  <View style={[styles.sectionIconBox, { backgroundColor: colors.amberBg }]}>
+                    <Ionicons name="people-outline" size={13} color={colors.amber} />
+                  </View>
+                  <Text style={[styles.sectionHeading, { color: colors.textMuted }]}>
+                    ASSIGNED TEAM ({activeEmployees.length})
+                  </Text>
+                </View>
                 <TouchableOpacity onPress={() => setActiveTab('team')}>
-                  <Text style={[styles.linkText, { color: colors.brand }]}>Manage / Transfer →</Text>
+                  <Text style={[styles.linkText, { color: colors.brand }]}>
+                    {isAdminOrCA ? 'Manage / Transfer →' : 'View Team →'}
+                  </Text>
                 </TouchableOpacity>
               </View>
               {activeEmployees.length === 0 ? (
@@ -571,22 +868,301 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
               <Text style={[styles.sectionHeading, { color: colors.textMuted }]}>
                 CURRENTLY ASSIGNED ({activeEmployees.length})
               </Text>
-              {isAdminOrCA && job.status !== 'Completed' && activeEmployees.length > 0 && (
-                <TouchableOpacity
-                  onPress={() => setTransferOpen(true)}
-                  style={[styles.transferBtn, { backgroundColor: '#D97706' }]}
-                >
-                  <Ionicons name="repeat" size={14} color="#FFFFFF" />
-                  <Text style={styles.transferBtnText}>Transfer</Text>
-                </TouchableOpacity>
+              {isAdminOrCA && job.status !== 'Completed' && (
+                <View style={styles.teamHeaderActions}>
+                  <TouchableOpacity
+                    onPress={() => {
+                      const nextOpen = !showAssignPanel;
+                      setShowAssignPanel(nextOpen);
+                      setAssignSearch('');
+                      setSelectedNewEmpIds([]);
+                      if (nextOpen && allJobWorkIds.length > 1) {
+                        const covered = new Set<string>();
+                        const assigns: any[] = Array.isArray(job.employeeAssignments)
+                          ? job.employeeAssignments
+                          : [];
+                        for (const a of assigns) {
+                          if (a.isActive === false || a.assignmentType === 'Doc Only') continue;
+                          const ids: string[] = Array.isArray(a.assignedWorkIds)
+                            ? a.assignedWorkIds.map(String)
+                            : [];
+                          (ids.length > 0 ? ids : allJobWorkIds).forEach((wid) => covered.add(wid));
+                        }
+                        const uncovered = allJobWorkIds.filter((wid) => !covered.has(wid));
+                        setAssignWorkIds(uncovered.length > 0 ? uncovered : allJobWorkIds);
+                      } else {
+                        setAssignWorkIds(allJobWorkIds);
+                      }
+                    }}
+                    style={[
+                      styles.transferBtn,
+                      {
+                        backgroundColor: showAssignPanel ? colors.cardSecondary : colors.brand,
+                        borderWidth: showAssignPanel ? 1 : 0,
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name={showAssignPanel ? 'close' : 'person-add-outline'}
+                      size={14}
+                      color={showAssignPanel ? colors.textPrimary : '#FFFFFF'}
+                    />
+                    <Text
+                      style={[
+                        styles.transferBtnText,
+                        { color: showAssignPanel ? colors.textPrimary : '#FFFFFF' },
+                      ]}
+                    >
+                      {showAssignPanel ? 'Cancel' : 'Assign'}
+                    </Text>
+                  </TouchableOpacity>
+
+                  {activeEmployees.length > 0 && (
+                    <TouchableOpacity
+                      onPress={() => {
+                        setTransferFromEmpId('');
+                        setTransferOpen(true);
+                      }}
+                      style={[styles.transferBtn, { backgroundColor: '#D97706' }]}
+                    >
+                      <Ionicons name="repeat" size={14} color="#FFFFFF" />
+                      <Text style={styles.transferBtnText}>Transfer</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
               )}
             </View>
+
+            {/* Inline Assign / Add Employee Panel */}
+            {isAdminOrCA &&
+              job.status !== 'Completed' &&
+              showAssignPanel &&
+              (() => {
+                const alreadyAssignedIds = new Set(
+                  activeEmployees.map((e: any) => String(e._id || e.id))
+                );
+                const q = assignSearch.trim().toLowerCase();
+                const candidates = allEmployees.filter((emp: any) => {
+                  if (emp.status && emp.status !== 'active') return false;
+                  const eid = String(emp._id || emp.id);
+                  if (!eid || alreadyAssignedIds.has(eid)) return false;
+                  if (!q) return true;
+                  return (
+                    (emp.name || '').toLowerCase().includes(q) ||
+                    (emp.designation || '').toLowerCase().includes(q) ||
+                    (emp.department || '').toLowerCase().includes(q) ||
+                    (emp.employeeCode || '').toLowerCase().includes(q)
+                  );
+                });
+
+                return (
+                  <View
+                    style={[
+                      styles.assignPanel,
+                      { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder },
+                    ]}
+                  >
+                    <View style={styles.rowBetween}>
+                      <View style={styles.assignTitleRow}>
+                        <Ionicons name="person-add-outline" size={15} color={colors.brand} />
+                        <Text style={[styles.assignTitle, { color: colors.brandText }]}>
+                          Select Employee(s) to Assign
+                        </Text>
+                      </View>
+                      <Text style={[styles.assignCountText, { color: colors.brandText }]}>
+                        {selectedNewEmpIds.length} selected
+                      </Text>
+                    </View>
+
+                    {activeWorks.length > 1 && (
+                      <View style={styles.scopeWrap}>
+                        <Text style={[styles.scopeLabel, { color: colors.brandText }]}>
+                          Assign to Work(s):
+                        </Text>
+                        <View style={styles.chipsWrap}>
+                          {activeWorks.map((w: any) => {
+                            const wid = String(w?._id || w?.id);
+                            const selected = assignWorkIds.includes(wid);
+                            return (
+                              <TouchableOpacity
+                                key={wid}
+                                onPress={() =>
+                                  setAssignWorkIds((prev) => {
+                                    if (prev.includes(wid)) {
+                                      return prev.length > 1 ? prev.filter((id) => id !== wid) : prev;
+                                    }
+                                    return [...prev, wid];
+                                  })
+                                }
+                                style={[
+                                  styles.scopeWorkPill,
+                                  {
+                                    backgroundColor: selected ? colors.brand : colors.card,
+                                    borderColor: selected ? colors.brand : colors.border,
+                                  },
+                                ]}
+                              >
+                                <Ionicons
+                                  name={selected ? 'checkbox' : 'square-outline'}
+                                  size={13}
+                                  color={selected ? '#FFFFFF' : colors.textMuted}
+                                />
+                                <Text
+                                  numberOfLines={1}
+                                  style={[
+                                    styles.scopeWorkText,
+                                    { color: selected ? '#FFFFFF' : colors.textPrimary },
+                                  ]}
+                                >
+                                  {w?.workName || 'Work'}
+                                </Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    )}
+
+                    <View
+                      style={[
+                        styles.assignSearchBox,
+                        { backgroundColor: colors.card, borderColor: colors.border },
+                      ]}
+                    >
+                      <Ionicons name="search" size={14} color={colors.textMuted} />
+                      <TextInput
+                        value={assignSearch}
+                        onChangeText={setAssignSearch}
+                        placeholder="Search active employees by name, role, code..."
+                        placeholderTextColor={colors.textMuted}
+                        style={[styles.assignSearchInput, { color: colors.textPrimary }]}
+                      />
+                      {assignSearch.length > 0 && (
+                        <TouchableOpacity onPress={() => setAssignSearch('')}>
+                          <Ionicons name="close-circle" size={15} color={colors.textMuted} />
+                        </TouchableOpacity>
+                      )}
+                    </View>
+
+                    <View
+                      style={[
+                        styles.candidateListBox,
+                        { backgroundColor: colors.card, borderColor: colors.border },
+                      ]}
+                    >
+                      {candidates.length === 0 ? (
+                        <Text style={[styles.emptySmall, { color: colors.textMuted }]}>
+                          No available unassigned employees found.
+                        </Text>
+                      ) : (
+                        <ScrollView nestedScrollEnabled style={styles.candidateScroll}>
+                          {candidates.map((emp: any, cIdx: number) => {
+                            const eid = String(emp._id || emp.id);
+                            const checked = selectedNewEmpIds.includes(eid);
+                            const subInfo = [emp.designation, emp.department, emp.employeeCode]
+                              .filter(Boolean)
+                              .join(' · ');
+                            return (
+                              <TouchableOpacity
+                                key={eid}
+                                onPress={() =>
+                                  setSelectedNewEmpIds((prev) =>
+                                    prev.includes(eid)
+                                      ? prev.filter((id) => id !== eid)
+                                      : [...prev, eid]
+                                  )
+                                }
+                                style={[
+                                  styles.candidateRow,
+                                  cIdx > 0 && {
+                                    borderTopWidth: StyleSheet.hairlineWidth,
+                                    borderTopColor: colors.border,
+                                  },
+                                  checked && { backgroundColor: colors.brandSoft },
+                                ]}
+                              >
+                                <Ionicons
+                                  name={checked ? 'checkbox' : 'square-outline'}
+                                  size={18}
+                                  color={checked ? colors.brand : colors.textMuted}
+                                />
+                                <View style={styles.flex}>
+                                  <Text
+                                    numberOfLines={1}
+                                    style={[styles.candidateName, { color: colors.textPrimary }]}
+                                  >
+                                    {emp.name}
+                                  </Text>
+                                  {!!subInfo && (
+                                    <Text
+                                      numberOfLines={1}
+                                      style={[styles.candidateSub, { color: colors.textMuted }]}
+                                    >
+                                      {subInfo}
+                                    </Text>
+                                  )}
+                                </View>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </ScrollView>
+                      )}
+                    </View>
+
+                    <View style={styles.assignFooterBtns}>
+                      <TouchableOpacity
+                        onPress={() => {
+                          setShowAssignPanel(false);
+                          setSelectedNewEmpIds([]);
+                        }}
+                        style={[
+                          styles.assignCancelBtn,
+                          { backgroundColor: colors.card, borderColor: colors.border },
+                        ]}
+                      >
+                        <Text style={[styles.assignCancelText, { color: colors.textSecondary }]}>
+                          Cancel
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        disabled={assigningEmployees || selectedNewEmpIds.length === 0}
+                        onPress={handleAssignEmployees}
+                        style={[
+                          styles.assignSubmitBtn,
+                          {
+                            backgroundColor: colors.brand,
+                            opacity:
+                              assigningEmployees || selectedNewEmpIds.length === 0 ? 0.5 : 1,
+                          },
+                        ]}
+                      >
+                        <Ionicons name="person-add-outline" size={14} color="#FFFFFF" />
+                        <Text style={styles.transferBtnText}>
+                          {assigningEmployees
+                            ? 'Assigning...'
+                            : `Assign${selectedNewEmpIds.length > 0 ? ` (${selectedNewEmpIds.length})` : ''}`}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                );
+              })()}
 
             {activeEmployees.length === 0 ? (
               <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
                 <Text style={[styles.emptySmall, { color: colors.textMuted }]}>
                   No employees assigned yet.
                 </Text>
+                {isAdminOrCA && job.status !== 'Completed' && !showAssignPanel && (
+                  <TouchableOpacity
+                    onPress={() => setShowAssignPanel(true)}
+                    style={[styles.emptyAssignCta, { backgroundColor: colors.brand }]}
+                  >
+                    <Ionicons name="person-add-outline" size={15} color="#FFFFFF" />
+                    <Text style={styles.transferBtnText}>Assign Employee to This Job</Text>
+                  </TouchableOpacity>
+                )}
               </View>
             ) : (
               activeEmployees.map((emp: any, idx: number) => {
@@ -596,12 +1172,34 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
                     String(a.employeeId?._id || a.employeeId) === eid && a.isActive !== false
                 );
                 const empLive = getEmployeeLiveStatus(assignInfo, true);
+                const accStatus = assignInfo?.acceptanceStatus || 'Pending';
                 const isEmpSubmitted = assignInfo?.workStatus === 'Submitted';
+                const isDocOnly = assignInfo?.assignmentType === 'Doc Only';
+                const hasStartedOrAccepted =
+                  !isDocOnly &&
+                  (accStatus === 'Accepted' ||
+                    ['In Progress', 'Submitted', 'Completed'].includes(
+                      assignInfo?.workStatus || ''
+                    ));
+                const isRevokeOpen = revokeTargetEmpId === eid;
+                const isScopeOpen = scopeTargetEmpId === eid;
+                const currentEmpWorkIds: string[] = (() => {
+                  const saved: string[] = Array.isArray(assignInfo?.assignedWorkIds)
+                    ? assignInfo.assignedWorkIds.map(String).filter((wid: string) => allJobWorkIds.includes(wid))
+                    : [];
+                  return saved.length > 0 ? saved : allJobWorkIds;
+                })();
 
                 return (
                   <View
                     key={eid || idx}
-                    style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
+                    style={[
+                      styles.card,
+                      {
+                        backgroundColor: colors.card,
+                        borderColor: isRevokeOpen ? colors.roseBorder : colors.border,
+                      },
+                    ]}
                   >
                     <View style={styles.empHeader}>
                       <View style={[styles.avatar, { backgroundColor: colors.brand }]}>
@@ -626,11 +1224,10 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
                       activeWorks.length > 1 && (
                         <View style={styles.chipsWrap}>
                           {assignInfo.assignedWorks.map((w: any, wIdx: number) => (
-                            <StatusBadge
+                            <WorkPathBadge
                               key={w?._id || wIdx}
-                              label={w?.workName || 'Work'}
-                              tone="blue"
-                              compact
+                              workName={w?.workName || 'Work'}
+                              variant="blue"
                             />
                           ))}
                         </View>
@@ -685,20 +1282,250 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
                         </Text>
                       )}
 
-                    {isAdminOrCA && isEmpSubmitted && job.status !== 'Completed' && (
-                      <TouchableOpacity
-                        onPress={() => handleReopenEmployee(eid, emp.name)}
-                        disabled={reopeningEmpId === eid}
+                    {isAdminOrCA && job.status !== 'Completed' && (
+                      <View style={styles.empActionsRow}>
+                        {isEmpSubmitted && (
+                          <TouchableOpacity
+                            onPress={() => handleReopenEmployee(eid, emp.name)}
+                            disabled={reopeningEmpId === eid}
+                            style={[
+                              styles.reopenBtn,
+                              { backgroundColor: colors.amberBg, borderColor: colors.amberBorder },
+                            ]}
+                          >
+                            <Ionicons name="refresh" size={13} color={colors.amber} />
+                            <Text style={[styles.reopenText, { color: colors.amber }]}>
+                              {reopeningEmpId === eid ? 'Reopening...' : 'Reopen'}
+                            </Text>
+                          </TouchableOpacity>
+                        )}
+                        {!isDocOnly && activeWorks.length > 1 && (
+                          <TouchableOpacity
+                            onPress={() => {
+                              if (isScopeOpen) {
+                                setScopeTargetEmpId(null);
+                                setScopeWorkIds([]);
+                              } else {
+                                setScopeTargetEmpId(eid);
+                                setScopeWorkIds(currentEmpWorkIds);
+                              }
+                            }}
+                            style={[
+                              styles.reopenBtn,
+                              { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder },
+                            ]}
+                          >
+                            <Ionicons name="layers-outline" size={13} color={colors.brand} />
+                            <Text style={[styles.reopenText, { color: colors.brandText }]}>
+                              Works
+                            </Text>
+                          </TouchableOpacity>
+                        )}
+                        {!isDocOnly && (
+                          <TouchableOpacity
+                            onPress={() => {
+                              setTransferFromEmpId(eid);
+                              setTransferOpen(true);
+                            }}
+                            style={[
+                              styles.reopenBtn,
+                              { backgroundColor: colors.amberBg, borderColor: colors.amberBorder },
+                            ]}
+                          >
+                            <Ionicons name="repeat" size={13} color={colors.amber} />
+                            <Text style={[styles.reopenText, { color: colors.amber }]}>
+                              Transfer
+                            </Text>
+                          </TouchableOpacity>
+                        )}
+                        <TouchableOpacity
+                          onPress={() => {
+                            if (isRevokeOpen) {
+                              setRevokeTargetEmpId(null);
+                              setRevokeReason('');
+                            } else {
+                              setRevokeTargetEmpId(eid);
+                              setRevokeReason('');
+                            }
+                          }}
+                          style={[
+                            styles.reopenBtn,
+                            { backgroundColor: colors.roseBg, borderColor: colors.roseBorder },
+                          ]}
+                        >
+                          <Ionicons name="person-remove-outline" size={13} color={colors.rose} />
+                          <Text style={[styles.reopenText, { color: colors.rose }]}>Revoke</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
+
+                    {isScopeOpen && activeWorks.length > 1 && (
+                      <View
                         style={[
-                          styles.reopenBtn,
-                          { backgroundColor: colors.amberBg, borderColor: colors.amberBorder },
+                          styles.scopeBox,
+                          { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder },
                         ]}
                       >
-                        <Ionicons name="refresh" size={13} color={colors.amber} />
-                        <Text style={[styles.reopenText, { color: colors.amber }]}>
-                          {reopeningEmpId === eid ? 'Reopening...' : 'Reopen Task'}
+                        <Text style={[styles.scopeLabel, { color: colors.brandText }]}>
+                          Assign Specific Works for {emp.name}:
                         </Text>
-                      </TouchableOpacity>
+                        <View style={styles.chipsWrap}>
+                          {activeWorks.map((w: any) => {
+                            const wid = String(w?._id || w?.id);
+                            const checked = scopeWorkIds.includes(wid);
+                            return (
+                              <TouchableOpacity
+                                key={wid}
+                                onPress={() =>
+                                  setScopeWorkIds((prev) => {
+                                    if (prev.includes(wid)) {
+                                      if (prev.length <= 1) {
+                                        Alert.alert(
+                                          'Minimum 1 Work',
+                                          'Each assigned member needs at least 1 work. Use Transfer or Revoke to remove them.'
+                                        );
+                                        return prev;
+                                      }
+                                      return prev.filter((id) => id !== wid);
+                                    }
+                                    return [...prev, wid];
+                                  })
+                                }
+                                style={[
+                                  styles.scopeWorkPill,
+                                  {
+                                    backgroundColor: checked ? colors.brand : colors.card,
+                                    borderColor: checked ? colors.brand : colors.border,
+                                  },
+                                ]}
+                              >
+                                <Ionicons
+                                  name={checked ? 'checkbox' : 'square-outline'}
+                                  size={13}
+                                  color={checked ? '#FFFFFF' : colors.textMuted}
+                                />
+                                <Text
+                                  numberOfLines={1}
+                                  style={[
+                                    styles.scopeWorkText,
+                                    { color: checked ? '#FFFFFF' : colors.textPrimary },
+                                  ]}
+                                >
+                                  {w?.workName || 'Work'}
+                                </Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                        <View style={styles.revokeBtnsRow}>
+                          <TouchableOpacity
+                            disabled={savingScope}
+                            onPress={() => {
+                              setScopeTargetEmpId(null);
+                              setScopeWorkIds([]);
+                            }}
+                            style={[
+                              styles.revokeCancelBtn,
+                              { backgroundColor: colors.card, borderColor: colors.border },
+                            ]}
+                          >
+                            <Text style={[styles.revokeCancelText, { color: colors.textSecondary }]}>
+                              Cancel
+                            </Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            disabled={savingScope}
+                            onPress={() => handleSaveEmployeeWorkScope(eid)}
+                            style={[
+                              styles.revokeConfirmBtn,
+                              { backgroundColor: colors.brand, opacity: savingScope ? 0.6 : 1 },
+                            ]}
+                          >
+                            <Text style={styles.revokeConfirmText}>
+                              {savingScope ? 'Saving...' : 'Save Works'}
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    )}
+
+                    {isRevokeOpen && (
+                      <View
+                        style={[
+                          styles.revokeBox,
+                          { backgroundColor: colors.roseBg, borderColor: colors.roseBorder },
+                        ]}
+                      >
+                        <View style={styles.revokeWarnRow}>
+                          <Ionicons name="warning-outline" size={15} color={colors.rose} />
+                          <Text style={[styles.revokeWarnText, { color: colors.rose }]}>
+                            {hasStartedOrAccepted
+                              ? `${emp.name} has already accepted/started this job. Provide a reason (min 3 chars) to revoke access.`
+                              : `${emp.name} has not accepted this job yet. You can revoke their assignment immediately (reason optional).`}
+                          </Text>
+                        </View>
+                        <TextInput
+                          value={revokeReason}
+                          onChangeText={setRevokeReason}
+                          placeholder={
+                            hasStartedOrAccepted
+                              ? 'Reason for revoking access (required)...'
+                              : 'Optional reason for revoking...'
+                          }
+                          placeholderTextColor={colors.textMuted}
+                          style={[
+                            styles.revokeInput,
+                            {
+                              backgroundColor: colors.card,
+                              borderColor: colors.roseBorder,
+                              color: colors.textPrimary,
+                            },
+                          ]}
+                        />
+                        <View style={styles.revokeBtnsRow}>
+                          <TouchableOpacity
+                            disabled={revokingEmp}
+                            onPress={() => {
+                              setRevokeTargetEmpId(null);
+                              setRevokeReason('');
+                            }}
+                            style={[
+                              styles.revokeCancelBtn,
+                              { backgroundColor: colors.card, borderColor: colors.border },
+                            ]}
+                          >
+                            <Text style={[styles.revokeCancelText, { color: colors.textSecondary }]}>
+                              Cancel
+                            </Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            disabled={
+                              revokingEmp ||
+                              (hasStartedOrAccepted && revokeReason.trim().length < 3)
+                            }
+                            onPress={() => handleRevokeEmployee(eid, hasStartedOrAccepted)}
+                            style={[
+                              styles.revokeConfirmBtn,
+                              {
+                                backgroundColor: '#E11D48',
+                                opacity:
+                                  revokingEmp ||
+                                  (hasStartedOrAccepted && revokeReason.trim().length < 3)
+                                    ? 0.5
+                                    : 1,
+                              },
+                            ]}
+                          >
+                            <Text style={styles.revokeConfirmText}>
+                              {revokingEmp
+                                ? 'Revoking...'
+                                : hasStartedOrAccepted
+                                  ? 'Confirm Revoke Access'
+                                  : 'Confirm Revoke'}
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
                     )}
                   </View>
                 );
@@ -984,32 +1811,43 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
             )}
           </View>
         )}
-      </ScrollView>
+        </ScrollView>
+      </ScreenBackground>
 
       <TransferJobModal
         visible={transferOpen}
-        onClose={() => setTransferOpen(false)}
+        onClose={() => {
+          setTransferOpen(false);
+          setTransferFromEmpId('');
+        }}
         job={job}
         employees={allEmployees}
         mode="admin"
-        onTransferred={refreshJob}
+        defaultFromEmployeeId={transferFromEmpId || undefined}
+        onTransferred={async () => {
+          setTransferFromEmpId('');
+          await refreshJob();
+        }}
       />
-    </SafeAreaView>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   safe: { flex: 1 },
-  header: {
+  headerWrap: {
     borderBottomWidth: 1,
+    overflow: 'hidden',
+  },
+  header: {
     paddingTop: 10,
     paddingBottom: 10,
     gap: 10,
   },
   headerTop: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     paddingHorizontal: 14,
     gap: 10,
   },
@@ -1021,16 +1859,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerCenter: { flex: 1, gap: 4 },
-  codeBadgeRow: { flexDirection: 'row', alignItems: 'center', gap: 7, flexWrap: 'wrap' },
+  headerCenter: { flex: 1, gap: 2 },
+  headerRightBtns: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  headerMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    paddingHorizontal: 14,
+    gap: 6,
+  },
   codeBadge: {
     paddingHorizontal: 8,
-    paddingVertical: 2.5,
+    paddingVertical: 3,
     borderRadius: 7,
     borderWidth: 1,
   },
-  codeText: { fontSize: 11.5, fontWeight: '800' },
-  clientTitle: { fontSize: 16.5, fontWeight: '800' },
+  codeText: { fontSize: 11, fontWeight: '800' },
+  clientTitle: { fontSize: 17, fontWeight: '800', letterSpacing: -0.2 },
   metaLine: { fontSize: 11.5 },
   tabBar: { paddingHorizontal: 14, gap: 8 },
   tabBtn: {
@@ -1052,12 +1897,14 @@ const styles = StyleSheet.create({
     flex: 1,
     borderRadius: 14,
     borderWidth: 1,
-    padding: 11,
+    paddingHorizontal: 6,
+    paddingVertical: 11,
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 4,
   },
-  quickTileVal: { fontSize: 12.5, fontWeight: '800', marginTop: 2 },
-  quickTileSub: { fontSize: 10.5, fontWeight: '600' },
+  quickTileVal: { fontSize: 12.5, fontWeight: '800', marginTop: 2, textAlign: 'center' },
+  quickTileSub: { fontSize: 10.5, fontWeight: '600', textAlign: 'center' },
   workItemRow: {
     borderRadius: 12,
     borderWidth: 1,
@@ -1097,6 +1944,18 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 9,
   },
+  sectionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  sectionIconBox: {
+    width: 24,
+    height: 24,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   cardHeaderRow: { gap: 6 },
   cardTitle: { fontSize: 14, fontWeight: '700' },
   scheduleList: { gap: 8, marginTop: 4 },
@@ -1126,6 +1985,173 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   transferBtnText: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '700' },
+  teamHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  assignPanel: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 13,
+    gap: 10,
+  },
+  assignTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  assignTitle: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  assignCountText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  assignSearchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  assignSearchInput: {
+    flex: 1,
+    fontSize: 12.5,
+    padding: 0,
+  },
+  candidateListBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  candidateScroll: {
+    maxHeight: 200,
+  },
+  candidateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+  },
+  candidateName: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  candidateSub: {
+    fontSize: 11,
+    marginTop: 1,
+  },
+  assignFooterBtns: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 8,
+  },
+  assignCancelBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  assignCancelText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  assignSubmitBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  emptyAssignCta: {
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 11,
+    marginTop: 4,
+  },
+  empActionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+  },
+  revokeBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 10,
+    gap: 8,
+  },
+  revokeWarnRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+  },
+  revokeWarnText: {
+    flex: 1,
+    fontSize: 11.5,
+    lineHeight: 16,
+    fontWeight: '600',
+  },
+  revokeInput: {
+    borderWidth: 1,
+    borderRadius: 9,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    fontSize: 12,
+  },
+  revokeBtnsRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 7,
+  },
+  revokeCancelBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  revokeCancelText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  revokeConfirmBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  revokeConfirmText: {
+    color: '#FFFFFF',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  scopeWrap: { gap: 6 },
+  scopeBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 10,
+    gap: 8,
+  },
+  scopeLabel: { fontSize: 11.5, fontWeight: '700' },
+  scopeWorkPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+    maxWidth: '100%',
+  },
+  scopeWorkText: { fontSize: 11.5, fontWeight: '700', flexShrink: 1 },
   empHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   avatar: {
     width: 38,
@@ -1156,8 +2182,20 @@ const styles = StyleSheet.create({
   logSummary: { fontSize: 13, lineHeight: 19 },
   grid2: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   miniCell: { width: '48%', borderRadius: 11, padding: 10, gap: 3 },
+  miniCellFull: { width: '100%', borderRadius: 11, padding: 10, gap: 5 },
   miniLabel: { fontSize: 11 },
   miniValue: { fontSize: 12.5, fontWeight: '700' },
+  contactStack: { gap: 6, marginTop: 1 },
+  contactLinkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 9,
+    borderWidth: 1,
+  },
+  contactValue: { flex: 1, fontSize: 12.5, fontWeight: '700' },
   remarkLine: { fontSize: 12.5, lineHeight: 18 },
   subRow: { borderRadius: 11, borderWidth: 1, padding: 10, gap: 6 },
   input: {

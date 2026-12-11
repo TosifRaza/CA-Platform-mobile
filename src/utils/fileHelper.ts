@@ -177,27 +177,3 @@ export const downloadAndOpenDocument = async (
     throw new Error('Sharing/preview is unavailable on this device');
   }
 };
-
-export const exportCsvFile = async (csvContent: string, fileName: string) => {
-  if (Platform.OS === 'web') {
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = fileName;
-    link.click();
-    URL.revokeObjectURL(url);
-    return;
-  }
-
-  const target = new File(Paths.cache, fileName);
-  target.writeSync(csvContent);
-  if (await Sharing.isAvailableAsync()) {
-    await Sharing.shareAsync(target.uri, {
-      mimeType: 'text/csv',
-      dialogTitle: 'Export Job View CSV',
-    });
-  } else {
-    throw new Error('Sharing is unavailable on this device');
-  }
-};

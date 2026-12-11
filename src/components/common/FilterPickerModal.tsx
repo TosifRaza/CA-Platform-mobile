@@ -23,8 +23,11 @@ interface FilterPickerModalProps {
   visible: boolean;
   title: string;
   options: PickerOption[];
-  selectedValue: string;
-  onSelect: (value: string) => void;
+  selectedValue?: string;
+  onSelect?: (value: string) => void;
+  multiSelect?: boolean;
+  selectedValues?: string[];
+  onChangeValues?: (values: string[]) => void;
   onClose: () => void;
   searchPlaceholder?: string;
 }
@@ -33,8 +36,11 @@ export const FilterPickerModal: React.FC<FilterPickerModalProps> = ({
   visible,
   title,
   options,
-  selectedValue,
+  selectedValue = '',
   onSelect,
+  multiSelect = false,
+  selectedValues = [],
+  onChangeValues,
   onClose,
   searchPlaceholder = 'Search...',
 }) => {
@@ -51,23 +57,39 @@ export const FilterPickerModal: React.FC<FilterPickerModalProps> = ({
     );
   }, [options, query]);
 
-  const handleSelect = (val: string) => {
+  const handleClose = () => {
     setQuery('');
-    onSelect(val);
+    onClose();
+  };
+
+  const handleSelect = (val: string) => {
+    if (multiSelect) {
+      if (val === 'All') {
+        onChangeValues?.([]);
+        return;
+      }
+      const next = selectedValues.includes(val)
+        ? selectedValues.filter((v) => v !== val)
+        : [...selectedValues, val];
+      onChangeValues?.(next);
+      return;
+    }
+    setQuery('');
+    onSelect?.(val);
     onClose();
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={handleClose}>
+      <Pressable style={styles.backdrop} onPress={handleClose}>
         <Pressable
-          style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.border }]}
+          style={[styles.sheet, { backgroundColor: colors.cardSolid, borderColor: colors.border }]}
           onPress={(e) => e.stopPropagation()}
         >
           <SafeAreaView style={styles.safeInner}>
             <View style={[styles.header, { borderBottomColor: colors.border }]}>
               <Text style={[styles.title, { color: colors.textPrimary }]}>{title}</Text>
-              <TouchableOpacity onPress={onClose} hitSlop={10}>
+              <TouchableOpacity onPress={handleClose} hitSlop={10}>
                 <Ionicons name="close" size={22} color={colors.textMuted} />
               </TouchableOpacity>
             </View>
@@ -98,7 +120,11 @@ export const FilterPickerModal: React.FC<FilterPickerModalProps> = ({
                 </Text>
               }
               renderItem={({ item }) => {
-                const active = item.value === selectedValue;
+                const active = multiSelect
+                  ? item.value === 'All'
+                    ? selectedValues.length === 0
+                    : selectedValues.includes(item.value)
+                  : item.value === selectedValue;
                 return (
                   <TouchableOpacity
                     onPress={() => handleSelect(item.value)}
@@ -126,11 +152,40 @@ export const FilterPickerModal: React.FC<FilterPickerModalProps> = ({
                         </Text>
                       )}
                     </View>
-                    {active && <Ionicons name="checkmark-circle" size={20} color={colors.brand} />}
+                    {multiSelect ? (
+                      <Ionicons
+                        name={active ? 'checkbox' : 'square-outline'}
+                        size={20}
+                        color={active ? colors.brand : colors.textMuted}
+                      />
+                    ) : (
+                      active && <Ionicons name="checkmark-circle" size={20} color={colors.brand} />
+                    )}
                   </TouchableOpacity>
                 );
               }}
             />
+
+            {multiSelect && (
+              <View style={[styles.multiFooter, { borderTopColor: colors.border, backgroundColor: colors.card }]}>
+                <TouchableOpacity
+                  onPress={() => onChangeValues?.([])}
+                  style={[styles.footerClearBtn, { borderColor: colors.border, backgroundColor: colors.bg }]}
+                >
+                  <Text style={[styles.footerClearText, { color: colors.textSecondary }]}>
+                    Reset
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={handleClose}
+                  style={[styles.footerDoneBtn, { backgroundColor: colors.brand }]}
+                >
+                  <Text style={styles.footerDoneText}>
+                    Apply{selectedValues.length > 0 ? ` (${selectedValues.length})` : ''}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
           </SafeAreaView>
         </Pressable>
       </Pressable>
@@ -206,4 +261,26 @@ const styles = StyleSheet.create({
     paddingVertical: 30,
     fontSize: 13,
   },
+  multiFooter: {
+    flexDirection: 'row',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+  },
+  footerClearBtn: {
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    borderRadius: 11,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  footerClearText: { fontSize: 13, fontWeight: '700' },
+  footerDoneBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 11,
+    alignItems: 'center',
+  },
+  footerDoneText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
 });

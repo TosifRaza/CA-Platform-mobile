@@ -2,8 +2,13 @@ import axios from 'axios';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  deleteSecureToken,
+  getSecureToken,
+  TOKEN_STORAGE_KEY,
+} from '../utils/secureStorage';
 
-export const TOKEN_STORAGE_KEY = 'ca_proflow_mobile_token';
+export { TOKEN_STORAGE_KEY };
 export const USER_STORAGE_KEY = 'ca_proflow_mobile_user';
 export const ORG_STORAGE_KEY = 'ca_proflow_mobile_org';
 export const API_URL_STORAGE_KEY = 'ca_proflow_mobile_api_url';
@@ -94,14 +99,14 @@ export const api = axios.create({
   },
 });
 
-let unauthorizedHandler: (() => void) | null = null;
-export const registerUnauthorizedHandler = (fn: (() => void) | null) => {
+let unauthorizedHandler: ((reason?: string) => void) | null = null;
+export const registerUnauthorizedHandler = (fn: ((reason?: string) => void) | null) => {
   unauthorizedHandler = fn;
 };
 
 api.interceptors.request.use(async (config) => {
   config.baseURL = currentBaseUrl;
-  const token = await AsyncStorage.getItem(TOKEN_STORAGE_KEY);
+  const token = await getSecureToken();
   if (token && config.headers) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -111,10 +116,16 @@ api.interceptors.request.use(async (config) => {
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
-    const isAuthRequest = error?.config?.url?.includes('/auth/');
-    if (error?.response?.status === 401 && !isAuthRequest) {
-      await AsyncStorage.multiRemove([TOKEN_STORAGE_KEY, USER_STORAGE_KEY, ORG_STORAGE_KEY]);
-      unauthorizedHandler?.();
+    const url: string = error?.config?.url || '';
+    const isLoginOrRegister =
+      url.includes('/auth/login') || url.includes('/auth/register');
+    if (error?.response?.status === 401 && !isLoginOrRegister) {
+      await deleteSecureToken();
+      await AsyncStorage.multiRemove([USER_STORAGE_KEY, ORG_STORAGE_KEY]);
+      const msg =
+        error?.response?.data?.message ||
+        'Your session has expired. Please sign in again.';
+      unauthorizedHandler?.(msg);
     }
     return Promise.reject(error);
   }

@@ -4,9 +4,13 @@ import api, {
   getApiBaseUrl,
   ORG_STORAGE_KEY,
   registerUnauthorizedHandler,
-  TOKEN_STORAGE_KEY,
   USER_STORAGE_KEY,
 } from '../services/api';
+import {
+  deleteSecureToken,
+  getSecureToken,
+  setSecureToken,
+} from '../utils/secureStorage';
 import { Organization, User } from '../types';
 
 interface AuthContextValue {
@@ -15,6 +19,8 @@ interface AuthContextValue {
   token: string | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  sessionNotice: string | null;
+  clearSessionNotice: () => void;
   login: (token: string, user: User, organization: Organization | null) => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -25,6 +31,8 @@ const AuthContext = createContext<AuthContextValue>({
   token: null,
   isAuthenticated: false,
   isLoading: true,
+  sessionNotice: null,
+  clearSessionNotice: () => {},
   login: async () => {},
   logout: async () => {},
 });
@@ -34,17 +42,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [organization, setOrganization] = useState<Organization | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
 
-  const clearSession = useCallback(async () => {
+  const clearSession = useCallback(async (notice?: string) => {
     setToken(null);
     setUser(null);
     setOrganization(null);
-    await AsyncStorage.multiRemove([TOKEN_STORAGE_KEY, USER_STORAGE_KEY, ORG_STORAGE_KEY]);
+    if (notice) setSessionNotice(notice);
+    await deleteSecureToken();
+    await AsyncStorage.multiRemove([USER_STORAGE_KEY, ORG_STORAGE_KEY]);
   }, []);
 
   useEffect(() => {
-    registerUnauthorizedHandler(() => {
-      clearSession();
+    registerUnauthorizedHandler((reason) => {
+      void clearSession(reason || 'Your session has expired. Please sign in again.');
     });
     return () => registerUnauthorizedHandler(null);
   }, [clearSession]);
@@ -55,7 +66,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         await getApiBaseUrl();
         const [savedToken, savedUser, savedOrg] = await Promise.all([
-          AsyncStorage.getItem(TOKEN_STORAGE_KEY),
+          getSecureToken(),
           AsyncStorage.getItem(USER_STORAGE_KEY),
           AsyncStorage.getItem(ORG_STORAGE_KEY),
         ]);
@@ -80,7 +91,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               }
             }
           } catch {
-            // If token expired, interceptor clears session; if offline, keep cached user
+            // 401 is handled by interceptor (clears session & sets notice); offline keeps cached state
           }
         }
       } finally {
@@ -94,10 +105,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const login = async (newToken: string, newUser: User, newOrg: Organization | null) => {
+    setSessionNotice(null);
     setToken(newToken);
     setUser(newUser);
     setOrganization(newOrg);
-    await AsyncStorage.setItem(TOKEN_STORAGE_KEY, newToken);
+    await setSecureToken(newToken);
     await AsyncStorage.setItem(USER_STORAGE_KEY, JSON.stringify(newUser));
     if (newOrg) {
       await AsyncStorage.setItem(ORG_STORAGE_KEY, JSON.stringify(newOrg));
@@ -123,6 +135,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         token,
         isAuthenticated: Boolean(token && user),
         isLoading,
+        sessionNotice,
+        clearSessionNotice: () => setSessionNotice(null),
         login,
         logout,
       }}

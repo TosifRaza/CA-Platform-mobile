@@ -9,25 +9,36 @@ import { useShareIntentContext } from 'expo-share-intent';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { isDocOnlyRole, LocalUploadAsset } from '../types';
+import { isAdminRole, isDocOnlyRole, LocalUploadAsset } from '../types';
 import { ensureExtension, inferMimeType } from '../utils/fileHelper';
 import { LoginScreen } from '../screens/LoginScreen';
 import { JobViewScreen } from '../screens/JobViewScreen';
 import { JobDetailsScreen, JobDetailsRouteParams } from '../screens/JobDetailsScreen';
+import { EmployeePortalScreen } from '../screens/EmployeePortalScreen';
 import { DocumentsScreen } from '../screens/DocumentsScreen';
+import { SettingsScreen } from '../screens/SettingsScreen';
 
 type JobViewStackParamList = {
   JobViewList: undefined;
   JobDetails: JobDetailsRouteParams;
 };
 
+type EmployeeStackParamList = {
+  EmployeeJobsList: undefined;
+  JobDetails: JobDetailsRouteParams;
+};
+
 type RootTabParamList = {
   JobView: undefined;
+  MyJobs: undefined;
+  DailyLog: undefined;
   Documents: undefined;
+  Settings: undefined;
 };
 
 const Tab = createBottomTabNavigator<RootTabParamList>();
 const JobStack = createNativeStackNavigator<JobViewStackParamList>();
+const EmployeeStack = createNativeStackNavigator<EmployeeStackParamList>();
 const navigationRef = createNavigationContainerRef<RootTabParamList>();
 
 const WhatsAppJumpContext = createContext<
@@ -44,6 +55,16 @@ const JobViewStackNavigator: React.FC = () => (
     <JobStack.Screen name="JobViewList" component={JobViewScreen} />
     <JobStack.Screen name="JobDetails" component={JobDetailsRouteScreen} />
   </JobStack.Navigator>
+);
+
+const EmployeeJobsListScreen: React.FC = () => <EmployeePortalScreen mode="jobs" />;
+const EmployeeDailyLogScreen: React.FC = () => <EmployeePortalScreen mode="daily-log" />;
+
+const EmployeeStackNavigator: React.FC = () => (
+  <EmployeeStack.Navigator screenOptions={{ headerShown: false }}>
+    <EmployeeStack.Screen name="EmployeeJobsList" component={EmployeeJobsListScreen} />
+    <EmployeeStack.Screen name="JobDetails" component={JobDetailsRouteScreen} />
+  </EmployeeStack.Navigator>
 );
 
 export const AppNavigator: React.FC = () => {
@@ -118,7 +139,7 @@ export const AppNavigator: React.FC = () => {
     );
   }
 
-  if (!isAuthenticated) {
+  if (!isAuthenticated || user?.role === 'Revoked') {
     return (
       <>
         <StatusBar style={isDark ? 'light' : 'dark'} />
@@ -127,36 +148,58 @@ export const AppNavigator: React.FC = () => {
     );
   }
 
+  const isAdmin = isAdminRole(user?.role);
   const docOnly = isDocOnlyRole(user?.role);
+  const initialRoute: keyof RootTabParamList = docOnly
+    ? 'Documents'
+    : isAdmin
+    ? 'JobView'
+    : 'MyJobs';
 
   return (
     <WhatsAppJumpContext.Provider value={handleOpenWhatsAppForClient}>
-      <NavigationContainer ref={navigationRef}>
+      <NavigationContainer ref={navigationRef} key={user?.role || 'auth'}>
         <StatusBar style={isDark ? 'light' : 'dark'} />
         <Tab.Navigator
-          initialRouteName={docOnly ? 'Documents' : 'JobView'}
+          initialRouteName={initialRoute}
           screenOptions={({ route }) => ({
             headerShown: false,
             tabBarActiveTintColor: colors.brand,
             tabBarInactiveTintColor: colors.textMuted,
             tabBarStyle: {
-              backgroundColor: colors.card,
+              backgroundColor: colors.cardSolid,
               borderTopColor: colors.border,
-              // Edge-to-edge Android places the system navigation controls in
-              // this area. Keep the tabs above them on gesture and 3-button nav.
               height: 62 + insets.bottom,
               paddingBottom: Math.max(insets.bottom, 8),
               paddingTop: 6,
             },
             tabBarLabelStyle: {
-              fontSize: 12,
+              fontSize: 11.5,
               fontWeight: '700',
             },
             tabBarIcon: ({ focused, color, size }) => {
-              if (route.name === 'JobView') {
+              if (route.name === 'JobView' || route.name === 'MyJobs') {
                 return (
                   <Ionicons
                     name={focused ? 'briefcase' : 'briefcase-outline'}
+                    size={size}
+                    color={color}
+                  />
+                );
+              }
+              if (route.name === 'DailyLog') {
+                return (
+                  <Ionicons
+                    name={focused ? 'clipboard' : 'clipboard-outline'}
+                    size={size}
+                    color={color}
+                  />
+                );
+              }
+              if (route.name === 'Settings') {
+                return (
+                  <Ionicons
+                    name={focused ? 'settings' : 'settings-outline'}
                     size={size}
                     color={color}
                   />
@@ -172,11 +215,27 @@ export const AppNavigator: React.FC = () => {
             },
           })}
         >
-          {!docOnly && (
+          {isAdmin && (
             <Tab.Screen
               name="JobView"
               options={{ title: 'Job View' }}
               component={JobViewStackNavigator}
+            />
+          )}
+
+          {!isAdmin && !docOnly && (
+            <Tab.Screen
+              name="MyJobs"
+              options={{ title: 'My Jobs' }}
+              component={EmployeeStackNavigator}
+            />
+          )}
+
+          {!isAdmin && !docOnly && (
+            <Tab.Screen
+              name="DailyLog"
+              options={{ title: 'Daily Log' }}
+              component={EmployeeDailyLogScreen}
             />
           )}
 
@@ -188,6 +247,12 @@ export const AppNavigator: React.FC = () => {
               />
             )}
           </Tab.Screen>
+
+          <Tab.Screen
+            name="Settings"
+            options={{ title: 'Settings' }}
+            component={SettingsScreen}
+          />
         </Tab.Navigator>
       </NavigationContainer>
     </WhatsAppJumpContext.Provider>

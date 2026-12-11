@@ -46,6 +46,9 @@ export interface ClientItem {
   gstin?: string;
   email?: string;
   mobile?: string;
+  alternateMobile?: string;
+  secondaryEmail?: string;
+  designation?: string;
   status?: string;
 }
 
@@ -106,3 +109,15 @@ export interface LocalUploadAsset {
   size?: number;
   source?: 'file' | 'gallery' | 'camera' | 'whatsapp';
 }
+
+export interface SubWorkNode {
+  id: string;
+  workName: string;
+  taxId?: string | null;
+  children?: SubWorkNode[];
+}
+
+export type JobTypeOption = 'Client Work' | 'In House' | 'Outhouse' | 'Others' | 'Internal';
+
+export const normalizeJobType = (jobType?: string | null): string =>
+  jobType === 'Internal' ? 'In House' : jobType || 'Client Work';

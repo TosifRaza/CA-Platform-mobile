@@ -1,8 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Animated,
   FlatList,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -28,6 +31,7 @@ import {
 } from '../utils/fileHelper';
 import { AppHeader } from '../components/common/AppHeader';
 import { FilterPickerModal, PickerOption } from '../components/common/FilterPickerModal';
+import { ScreenBackground } from '../components/common/ScreenBackground';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { AddDocumentsModal } from '../components/documents/AddDocumentsModal';
 import {
@@ -76,6 +80,90 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
   const isAdmin = isAdminRole(user?.role);
 
   const [activeTab, setActiveTab] = useState<'vault' | 'types'>('vault');
+  const [topBarHeight, setTopBarHeight] = useState(58);
+  const [headerHeight, setHeaderHeight] = useState(isAdmin ? 202 : 144);
+  const [scrollResetKey, setScrollResetKey] = useState(0);
+
+  const flatListRef = useRef<FlatList<ClientDocumentRecord>>(null);
+  const scrollY = useRef(new Animated.Value(0)).current;
+
+  const topSpan = isAdmin ? Math.max(1, topBarHeight) : 0;
+
+  const clampedScrollY = useMemo(
+    () =>
+      scrollY.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0, 1],
+        extrapolateLeft: 'clamp',
+      }),
+    [scrollY]
+  );
+
+  const headerShift = useMemo(
+    () => Animated.diffClamp(clampedScrollY, 0, Math.max(1, topSpan)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [clampedScrollY, topSpan, scrollResetKey]
+  );
+
+  const headerMotion = useMemo(() => {
+    if (topSpan > 0) {
+      const topBarAndPinnedTranslate = headerShift.interpolate({
+        inputRange: [0, topSpan],
+        outputRange: [0, -topSpan],
+        extrapolate: 'clamp',
+      });
+      return {
+        topBarTranslateY: topBarAndPinnedTranslate,
+        topBarOpacity: headerShift.interpolate({
+          inputRange: [0, topSpan * 0.72, topSpan],
+          outputRange: [1, 0.2, 0],
+          extrapolate: 'clamp',
+        }),
+        pinnedTranslateY: topBarAndPinnedTranslate,
+      };
+    }
+
+    return {
+      topBarTranslateY: 0,
+      topBarOpacity: 1,
+      pinnedTranslateY: 0,
+    };
+  }, [headerShift, topSpan]);
+
+  const maybeCollapsedRef = useRef(false);
+
+  const expandHeaderOnly = useCallback(() => {
+    maybeCollapsedRef.current = false;
+    scrollY.setValue(0);
+    setScrollResetKey((k) => k + 1);
+  }, [scrollY]);
+
+  const resetScrollAndHeader = useCallback(() => {
+    flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
+    expandHeaderOnly();
+  }, [expandHeaderOnly]);
+
+  const handleNativeScrollListener = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const y = e.nativeEvent.contentOffset.y;
+      if (y > 4) {
+        maybeCollapsedRef.current = true;
+      } else if (y <= 1 && maybeCollapsedRef.current) {
+        expandHeaderOnly();
+      }
+    },
+    [expandHeaderOnly]
+  );
+
+  const syncHeaderOnScrollEnd = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (e.nativeEvent.contentOffset.y <= 6 && maybeCollapsedRef.current) {
+        expandHeaderOnly();
+      }
+    },
+    [expandHeaderOnly]
+  );
+
   const [clients, setClients] = useState<ClientItem[]>([]);
   const [docTypes, setDocTypes] = useState<DocumentTypeOption[]>([]);
   const [loadingDocTypes, setLoadingDocTypes] = useState(true);
@@ -151,8 +239,12 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
       }
 
       try {
-        if (isPull) setRefreshing(true);
-        else setLoadingDocs(true);
+        if (isPull) {
+          expandHeaderOnly();
+          setRefreshing(true);
+        } else {
+          setLoadingDocs(true);
+        }
 
         const [docsRes, mappingsRes, jobsRes] = await Promise.all([
           api.get(`/documents?clientId=${encodeURIComponent(selectedClientId)}&limit=500`),
@@ -213,6 +305,10 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
     },
     [selectedClientId]
   );
+
+  useEffect(() => {
+    resetScrollAndHeader();
+  }, [activeTab, selectedClientId, filterCategoryId, workflowStage, resetScrollAndHeader]);
 
   useEffect(() => {
     if (activeTab === 'vault') {
@@ -653,63 +749,93 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
     );
   };
 
+  const renderSegmentedTabs = () => (
+    <View style={[styles.tabSwitcher, { backgroundColor: colors.bg, borderColor: colors.border }]}>
+      <TouchableOpacity
+        onPress={() => setActiveTab('vault')}
+        style={[styles.subTab, activeTab === 'vault' && { backgroundColor: colors.brand }]}
+      >
+        <Ionicons
+          name="folder-outline"
+          size={14}
+          color={activeTab === 'vault' ? '#FFFFFF' : colors.textSecondary}
+        />
+        <Text
+          style={[
+            styles.subTabText,
+            { color: activeTab === 'vault' ? '#FFFFFF' : colors.textSecondary },
+          ]}
+        >
+          Client Vault
+        </Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        onPress={() => setActiveTab('types')}
+        style={[styles.subTab, activeTab === 'types' && { backgroundColor: colors.brand }]}
+      >
+        <Ionicons
+          name="layers-outline"
+          size={14}
+          color={activeTab === 'types' ? '#FFFFFF' : colors.textSecondary}
+        />
+        <Text
+          style={[
+            styles.subTabText,
+            { color: activeTab === 'types' ? '#FFFFFF' : colors.textSecondary },
+          ]}
+        >
+          Document Types ({docTypes.length})
+        </Text>
+      </TouchableOpacity>
+    </View>
+  );
+
   return (
     <View style={[styles.screen, { backgroundColor: colors.bg }]}>
-      <AppHeader title="Documents" subtitle={headerSubtitle} icon="folder-open" />
+      <AppHeader
+        title="Documents"
+        subtitle={headerSubtitle}
+        icon="folder-open"
+        rightContent={
+          activeTab === 'vault' ? (
+            <>
+              <TouchableOpacity
+                onPress={() => setAddDocsOpen(true)}
+                accessibilityLabel="Upload Documents"
+                style={[styles.headerCtaBtn, { backgroundColor: colors.brand }]}
+              >
+                <Ionicons name="cloud-upload-outline" size={14} color="#FFFFFF" />
+                <Text style={styles.headerCtaText}>Upload</Text>
+              </TouchableOpacity>
 
-      {/* Segmented Sub-tabs (Admin) */}
-      {isAdmin && (
-        <View style={[styles.topBar, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
-          <View style={[styles.tabSwitcher, { backgroundColor: colors.bg, borderColor: colors.border }]}>
-            <TouchableOpacity
-              onPress={() => setActiveTab('vault')}
-              style={[
-                styles.subTab,
-                activeTab === 'vault' && { backgroundColor: colors.brand },
-              ]}
-            >
-              <Ionicons
-                name="folder-outline"
-                size={14}
-                color={activeTab === 'vault' ? '#FFFFFF' : colors.textSecondary}
-              />
-              <Text
-                style={[
-                  styles.subTabText,
-                  { color: activeTab === 'vault' ? '#FFFFFF' : colors.textSecondary },
-                ]}
+              <TouchableOpacity
+                onPress={() => {
+                  setWpInitialClientId(selectedClientId);
+                  setWpPresetDocName('');
+                  setWpImportOpen(true);
+                }}
+                accessibilityLabel="Import from WP"
+                style={[styles.headerCtaBtn, { backgroundColor: colors.whatsappDark }]}
               >
-                Client Vault
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => setActiveTab('types')}
-              style={[
-                styles.subTab,
-                activeTab === 'types' && { backgroundColor: colors.brand },
-              ]}
-            >
-              <Ionicons
-                name="layers-outline"
-                size={14}
-                color={activeTab === 'types' ? '#FFFFFF' : colors.textSecondary}
-              />
-              <Text
-                style={[
-                  styles.subTabText,
-                  { color: activeTab === 'types' ? '#FFFFFF' : colors.textSecondary },
-                ]}
-              >
-                Document Types ({docTypes.length})
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      )}
+                <Ionicons name="logo-whatsapp" size={14} color="#FFFFFF" />
+                <Text style={styles.headerCtaText}>WP</Text>
+              </TouchableOpacity>
+            </>
+          ) : undefined
+        }
+      />
 
       {activeTab === 'types' ? (
-        <View style={styles.flex}>
-          <View style={[styles.typeToolbar, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
+        <View style={styles.bodyClip}>
+          {/* Segmented Sub-tabs (Admin) */}
+          {isAdmin && (
+            <View style={[styles.topBar, { backgroundColor: colors.cardSolid, borderBottomColor: colors.border }]}>
+              {renderSegmentedTabs()}
+            </View>
+          )}
+
+          <ScreenBackground>
+            <View style={[styles.typeToolbar, { backgroundColor: colors.cardSolid, borderBottomColor: colors.border }]}>
             <Text style={[styles.typeToolbarTitle, { color: colors.textSecondary }]}>
               Configured Document Types ({docTypes.length})
             </Text>
@@ -766,122 +892,147 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
               )}
             />
           )}
+          </ScreenBackground>
         </View>
       ) : (
-        <View style={styles.flex}>
-          {/* Client Folder Selector & Filters */}
-          <View style={[styles.filterBar, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
-            <View style={styles.folderRow}>
-              <TouchableOpacity
-                onPress={() => setClientPickerOpen(true)}
-                style={[styles.folderBtn, { backgroundColor: colors.bg, borderColor: colors.border }]}
-              >
-                <Ionicons name="folder-open" size={16} color={colors.brand} />
-                <Text numberOfLines={1} style={[styles.folderBtnText, { color: colors.textPrimary }]}>
-                  {selectedClientObj
-                    ? selectedClientObj.businessName || selectedClientObj.name
-                    : 'Select Client'}
-                </Text>
-                <Ionicons name="chevron-down" size={15} color={colors.textMuted} />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => setCategoryPickerOpen(true)}
-                style={[styles.typeFilterBtn, { backgroundColor: colors.bg, borderColor: colors.border }]}
-              >
-                <Text numberOfLines={1} style={[styles.typeFilterText, { color: colors.textSecondary }]}>
-                  {filterCategoryId === 'All'
-                    ? 'All Types'
-                    : docTypes.find((d) => d._id === filterCategoryId)?.name || 'Type'}
-                </Text>
-                <Ionicons name="chevron-down" size={14} color={colors.textMuted} />
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.ctaRow}>
-              <TouchableOpacity
-                onPress={() => setAddDocsOpen(true)}
-                style={[styles.ctaBtn, { backgroundColor: colors.brand }]}
-              >
-                <Ionicons name="cloud-upload-outline" size={17} color="#FFFFFF" />
-                <Text style={styles.ctaText}>Upload Documents</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => {
-                  setWpInitialClientId(selectedClientId);
-                  setWpPresetDocName('');
-                  setWpImportOpen(true);
+        <ScreenBackground style={styles.bodyClip}>
+          {/* Smooth 60fps UI-Thread Collapsing Header */}
+          <View
+            style={styles.overlayHeader}
+            pointerEvents="box-none"
+            onLayout={(e) => {
+              const nextH = Math.round(e.nativeEvent.layout.height);
+              if (nextH > 0 && Math.abs(nextH - headerHeight) > 1) {
+                setHeaderHeight(nextH);
+              }
+            }}
+          >
+            {/* Segmented Sub-tabs (Image 3 part — slides away first) */}
+            {isAdmin && (
+              <Animated.View
+                onLayout={(e) => {
+                  const nextH = Math.round(e.nativeEvent.layout.height);
+                  if (nextH > 0 && Math.abs(nextH - topBarHeight) > 1) {
+                    setTopBarHeight(nextH);
+                  }
                 }}
-                style={[styles.ctaBtn, { backgroundColor: colors.whatsappDark }]}
+                style={[
+                  styles.topBar,
+                  {
+                    backgroundColor: colors.cardSolid,
+                    borderBottomColor: colors.border,
+                    zIndex: 1,
+                    opacity: headerMotion.topBarOpacity,
+                    transform: [{ translateY: headerMotion.topBarTranslateY }],
+                  },
+                ]}
               >
-                <Ionicons name="logo-whatsapp" size={17} color="#FFFFFF" />
-                <Text style={styles.ctaText}>Import from WP</Text>
-              </TouchableOpacity>
-            </View>
-
-            {selectedClientObj && stats.total > 0 && (
-              <View style={[styles.readyBarWrap, { backgroundColor: colors.bg, borderColor: colors.border }]}>
-                <View style={styles.readyTextRow}>
-                  <Text style={[styles.readyLabel, { color: colors.textSecondary }]}>
-                    Vault Ready ({stats.available}/{stats.total})
-                  </Text>
-                  <Text style={[styles.readyPct, { color: colors.emerald }]}>{completionPct}%</Text>
-                </View>
-                <View style={[styles.progressTrack, { backgroundColor: colors.cardSecondary }]}>
-                  <View style={[styles.progressFill, { width: `${completionPct}%` }]} />
-                </View>
-              </View>
+                {renderSegmentedTabs()}
+              </Animated.View>
             )}
 
-            {Boolean(selectedClientId) && (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.stagePills}
-              >
-                {(
-                  [
-                    { key: 'All', label: `All (${stats.total})` },
-                    { key: 'available', label: `Uploaded (${stats.available})` },
-                    { key: 'not_available', label: `Pending to Upload (${stats.notAvailable})` },
-                    { key: 'ready_to_request', label: `Ready to Email (${stats.readyToRequest})` },
-                    { key: 'requested', label: `Requested (${stats.requested})` },
-                  ] as { key: WorkflowStage; label: string }[]
-                ).map((pill) => {
-                  const active = workflowStage === pill.key;
-                  return (
-                    <TouchableOpacity
-                      key={pill.key}
-                      onPress={() => {
-                        setWorkflowStage(pill.key);
-                        setPage(1);
-                      }}
-                      style={[
-                        styles.stagePill,
-                        {
-                          backgroundColor: active ? colors.brand : colors.bg,
-                          borderColor: active ? colors.brand : colors.border,
-                        },
-                      ]}
-                    >
-                      <Text
+            {/* Pinned Client & Category Selector Row + Progress Bar + Stage Filter Pills */}
+            <Animated.View
+              style={[
+                styles.lowerPinnedWrap,
+                {
+                  backgroundColor: colors.cardSolid,
+                  borderBottomColor: colors.border,
+                  zIndex: 3,
+                  transform: [{ translateY: headerMotion.pinnedTranslateY }],
+                },
+              ]}
+            >
+              <View style={styles.folderRow}>
+                <TouchableOpacity
+                  onPress={() => setClientPickerOpen(true)}
+                  style={[styles.folderBtn, { backgroundColor: colors.bg, borderColor: colors.border }]}
+                >
+                  <Ionicons name="folder-open" size={16} color={colors.brand} />
+                  <Text numberOfLines={1} style={[styles.folderBtnText, { color: colors.textPrimary }]}>
+                    {selectedClientObj
+                      ? selectedClientObj.businessName || selectedClientObj.name
+                      : 'Select Client'}
+                  </Text>
+                  <Ionicons name="chevron-down" size={15} color={colors.textMuted} />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() => setCategoryPickerOpen(true)}
+                  style={[styles.typeFilterBtn, { backgroundColor: colors.bg, borderColor: colors.border }]}
+                >
+                  <Text numberOfLines={1} style={[styles.typeFilterText, { color: colors.textSecondary }]}>
+                    {filterCategoryId === 'All'
+                      ? 'All Types'
+                      : docTypes.find((d) => d._id === filterCategoryId)?.name || 'Type'}
+                  </Text>
+                  <Ionicons name="chevron-down" size={14} color={colors.textMuted} />
+                </TouchableOpacity>
+              </View>
+
+              {selectedClientObj && stats.total > 0 && (
+                <View style={[styles.readyBarWrap, { backgroundColor: colors.bg, borderColor: colors.border }]}>
+                  <View style={styles.readyTextRow}>
+                    <Text style={[styles.readyLabel, { color: colors.textSecondary }]}>
+                      Vault Ready ({stats.available}/{stats.total})
+                    </Text>
+                    <Text style={[styles.readyPct, { color: colors.emerald }]}>{completionPct}%</Text>
+                  </View>
+                  <View style={[styles.progressTrack, { backgroundColor: colors.cardSecondary }]}>
+                    <View style={[styles.progressFill, { width: `${completionPct}%` }]} />
+                  </View>
+                </View>
+              )}
+
+              {Boolean(selectedClientId) && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.stagePills}
+                >
+                  {(
+                    [
+                      { key: 'All', label: `All (${stats.total})` },
+                      { key: 'available', label: `Uploaded (${stats.available})` },
+                      { key: 'not_available', label: `Pending to Upload (${stats.notAvailable})` },
+                      { key: 'ready_to_request', label: `Ready to Email (${stats.readyToRequest})` },
+                      { key: 'requested', label: `Requested (${stats.requested})` },
+                    ] as { key: WorkflowStage; label: string }[]
+                  ).map((pill) => {
+                    const active = workflowStage === pill.key;
+                    return (
+                      <TouchableOpacity
+                        key={pill.key}
+                        onPress={() => {
+                          setWorkflowStage(pill.key);
+                          setPage(1);
+                        }}
                         style={[
-                          styles.stagePillText,
-                          { color: active ? '#FFFFFF' : colors.textSecondary },
+                          styles.stagePill,
+                          {
+                            backgroundColor: active ? colors.brand : colors.bg,
+                            borderColor: active ? colors.brand : colors.border,
+                          },
                         ]}
                       >
-                        {pill.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-            )}
+                        <Text
+                          style={[
+                            styles.stagePillText,
+                            { color: active ? '#FFFFFF' : colors.textSecondary },
+                          ]}
+                        >
+                          {pill.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              )}
+            </Animated.View>
           </View>
 
           {!selectedClientId ? (
-            <View style={styles.listContent}>
+            <View style={[styles.listContent, { paddingTop: headerHeight + 14 }]}>
               <View style={[styles.emptyBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
                 <Ionicons name="folder-open-outline" size={38} color={colors.brand} />
                 <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
@@ -900,18 +1051,33 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
               </View>
             </View>
           ) : loadingDocs ? (
-            <View style={styles.center}>
+            <View style={[styles.center, { paddingTop: headerHeight }]}>
               <ActivityIndicator size="large" color={colors.brand} />
               <Text style={[styles.docMeta, { color: colors.textMuted }]}>Loading vault...</Text>
             </View>
           ) : (
-            <FlatList
+            <Animated.FlatList
+              ref={flatListRef}
               data={documents}
               keyExtractor={(item) => item._id}
               renderItem={renderDocCard}
-              contentContainerStyle={styles.listContent}
+              contentContainerStyle={[styles.listContent, { paddingTop: headerHeight + 12 }]}
+              onScroll={Animated.event(
+                [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+                {
+                  useNativeDriver: true,
+                  listener: handleNativeScrollListener,
+                }
+              )}
+              onScrollEndDrag={syncHeaderOnScrollEnd}
+              onMomentumScrollEnd={syncHeaderOnScrollEnd}
+              scrollEventThrottle={16}
               refreshControl={
-                <RefreshControl refreshing={refreshing} onRefresh={() => loadDocuments(true)} />
+                <RefreshControl
+                  refreshing={refreshing}
+                  onRefresh={() => loadDocuments(true)}
+                  progressViewOffset={headerHeight}
+                />
               }
               ListEmptyComponent={
                 <View style={[styles.emptyBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -959,7 +1125,7 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
               }
             />
           )}
-        </View>
+        </ScreenBackground>
       )}
 
       {/* Pickers & Modals */}
@@ -1052,11 +1218,18 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   screen: { flex: 1 },
+  bodyClip: { flex: 1, overflow: 'hidden' },
+  overlayHeader: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 10,
+  },
   topBar: {
     borderBottomWidth: 1,
     paddingHorizontal: 14,
-    paddingVertical: 10,
-    gap: 10,
+    paddingVertical: 9,
   },
   tabSwitcher: {
     flexDirection: 'row',
@@ -1075,19 +1248,24 @@ const styles = StyleSheet.create({
     borderRadius: 9,
   },
   subTabText: { fontSize: 12.5, fontWeight: '700' },
-  ctaRow: { flexDirection: 'row', gap: 9 },
-  ctaBtn: {
-    flex: 1,
+  lowerPinnedWrap: {
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    gap: 9,
+  },
+  headerCtaBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 11,
-    borderRadius: 12,
+    gap: 5,
+    paddingHorizontal: 10,
+    height: 34,
+    borderRadius: 10,
   },
+  headerCtaText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
   ctaText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
-  filterBar: { borderBottomWidth: 1, padding: 12, gap: 9 },
-  folderRow: { flexDirection: 'row', gap: 8 },
+  folderRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   folderBtn: {
     flex: 1.4,
     flexDirection: 'row',
@@ -1125,7 +1303,12 @@ const styles = StyleSheet.create({
   },
   stagePillText: { fontSize: 11.5, fontWeight: '700' },
   listContent: { padding: 14, gap: 11, paddingBottom: 28 },
-  docCard: { borderRadius: 16, borderWidth: 1, padding: 13, gap: 9 },
+  docCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 13,
+    gap: 9,
+  },
   docTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   docIcon: {
     width: 36,
