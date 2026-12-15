@@ -17,6 +17,7 @@ import { JobDetailsScreen, JobDetailsRouteParams } from '../screens/JobDetailsSc
 import { EmployeePortalScreen } from '../screens/EmployeePortalScreen';
 import { DocumentsScreen } from '../screens/DocumentsScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
+import { ClientWorkMappingScreen } from '../screens/ClientWorkMappingScreen';
 
 type JobViewStackParamList = {
   JobViewList: undefined;
@@ -30,6 +31,7 @@ type EmployeeStackParamList = {
 
 type RootTabParamList = {
   JobView: undefined;
+  ClientWorkMapping: undefined;
   MyJobs: undefined;
   DailyLog: undefined;
   Documents: undefined;
@@ -187,6 +189,15 @@ export const AppNavigator: React.FC = () => {
                   />
                 );
               }
+              if (route.name === 'ClientWorkMapping') {
+                return (
+                  <Ionicons
+                    name={focused ? 'layers' : 'layers-outline'}
+                    size={size}
+                    color={color}
+                  />
+                );
+              }
               if (route.name === 'DailyLog') {
                 return (
                   <Ionicons
@@ -220,6 +231,14 @@ export const AppNavigator: React.FC = () => {
               name="JobView"
               options={{ title: 'Job View' }}
               component={JobViewStackNavigator}
+            />
+          )}
+
+          {isAdmin && (
+            <Tab.Screen
+              name="ClientWorkMapping"
+              options={{ title: 'Mapping' }}
+              component={ClientWorkMappingScreen}
             />
           )}
 

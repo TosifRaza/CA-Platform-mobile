@@ -168,23 +168,29 @@ export const getJobLiveStatus = (job: any): JobLiveStatus => {
     return { label: 'Unassigned', tone: 'slate' };
   }
 
-  if (job.status === 'Completed') {
+  const allActiveAssigns: any[] = Array.isArray(job.employeeAssignments)
+    ? job.employeeAssignments.filter((a: any) => a.isActive !== false)
+    : [];
+
+  const activeAssigns = allActiveAssigns.filter((a: any) => a.assignmentType !== 'Doc Only');
+
+  const hasIncompleteAssignee = activeAssigns.some(
+    (a) =>
+      a.acceptanceStatus !== 'Accepted' ||
+      (a.workStatus !== 'Completed' && a.workStatus !== 'Submitted')
+  );
+
+  if (job.status === 'Completed' && !hasIncompleteAssignee) {
     return { label: 'Completed', tone: 'emerald' };
   }
 
-  if (job.status === 'Submitted for Review') {
+  if (job.status === 'Submitted for Review' && !hasIncompleteAssignee) {
     return {
       label: 'Awaiting CA Approval',
       subLabel: 'Ready for final review',
       tone: 'indigo',
     };
   }
-
-  const allActiveAssigns: any[] = Array.isArray(job.employeeAssignments)
-    ? job.employeeAssignments.filter((a: any) => a.isActive !== false)
-    : [];
-
-  const activeAssigns = allActiveAssigns.filter((a: any) => a.assignmentType !== 'Doc Only');
 
   if (activeAssigns.length === 0) {
     if (allActiveAssigns.length > 0) {

@@ -358,7 +358,7 @@ export const JobViewScreen: React.FC = () => {
         style={[styles.jobCard, { backgroundColor: colors.card, borderColor: colors.border }]}
       >
         <View style={[styles.avatarBadge, { backgroundColor: theme.bg, borderColor: theme.border }]}>
-          <Ionicons name="business" size={22} color={theme.text} />
+          <Ionicons name="business" size={20} color={theme.text} />
         </View>
 
         <View style={styles.cardBody}>
@@ -460,8 +460,8 @@ export const JobViewScreen: React.FC = () => {
                   { backgroundColor: colors.cardSecondary, borderColor: colors.border },
                 ]}
               >
-                <Ionicons name="briefcase-outline" size={11} color={colors.textMuted} />
-                <Text style={[styles.panValue, { color: colors.textPrimary }]}>
+                <Ionicons name="briefcase-outline" size={10} color={colors.textMuted} />
+                <Text numberOfLines={1} style={[styles.panValue, { color: colors.textPrimary }]}>
                   {job.jobCode || 'JOB'}
                 </Text>
               </View>
@@ -487,7 +487,7 @@ export const JobViewScreen: React.FC = () => {
                     { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder },
                   ]}
                 >
-                  <Ionicons name="person-add-outline" size={11.5} color={colors.brand} />
+                  <Ionicons name="person-add-outline" size={10.5} color={colors.brand} />
                   <Text style={[styles.quickAssignText, { color: colors.brandText }]}>
                     Assign
                   </Text>
@@ -505,7 +505,7 @@ export const JobViewScreen: React.FC = () => {
                     { backgroundColor: colors.roseBg, borderColor: colors.roseBorder },
                   ]}
                 >
-                  <Ionicons name="trash-outline" size={13} color={colors.rose} />
+                  <Ionicons name="trash-outline" size={12} color={colors.rose} />
                 </TouchableOpacity>
               )}
               <View
@@ -514,7 +514,7 @@ export const JobViewScreen: React.FC = () => {
                   { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder },
                 ]}
               >
-                <Ionicons name="chevron-forward" size={15} color={colors.brand} />
+                <Ionicons name="chevron-forward" size={13.5} color={colors.brand} />
               </View>
             </View>
           </View>
@@ -857,14 +857,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderRadius: 18,
     borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-    gap: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 13,
+    gap: 10,
   },
   avatarBadge: {
-    width: 48,
-    height: 48,
-    borderRadius: 14,
+    width: 44,
+    height: 44,
+    borderRadius: 13,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -905,32 +905,32 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 6,
   },
   cardBottomLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    flexWrap: 'wrap',
+    gap: 4,
     flex: 1,
+    minWidth: 0,
   },
   cardRightActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
     flexShrink: 0,
   },
   quickAssignBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
+    gap: 3,
+    paddingHorizontal: 6.5,
+    paddingVertical: 3,
+    borderRadius: 7,
     borderWidth: 1,
   },
   quickAssignText: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '700',
   },
   teamSummaryRow: {
@@ -1001,9 +1001,9 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   deleteBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 8,
+    width: 24,
+    height: 24,
+    borderRadius: 7,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1011,11 +1011,13 @@ const styles = StyleSheet.create({
   panChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 8,
-    paddingVertical: 3.5,
-    borderRadius: 8,
+    gap: 3.5,
+    paddingHorizontal: 6,
+    paddingVertical: 2.5,
+    borderRadius: 7,
     borderWidth: 1,
+    maxWidth: '100%',
+    flexShrink: 1,
   },
   panLabel: {
     fontSize: 10,
@@ -1023,14 +1025,15 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   panValue: {
-    fontSize: 11.5,
+    fontSize: 10,
     fontWeight: '700',
-    letterSpacing: 0.4,
+    letterSpacing: 0.1,
     fontVariant: ['tabular-nums'],
+    flexShrink: 1,
   },
   arrowBox: {
-    width: 28,
-    height: 28,
+    width: 24,
+    height: 24,
     borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',

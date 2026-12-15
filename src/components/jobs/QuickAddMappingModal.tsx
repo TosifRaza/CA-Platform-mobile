@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Alert,
   Modal,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -11,6 +10,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../services/api';
 import { useTheme } from '../../context/ThemeContext';
@@ -22,12 +22,16 @@ interface QuickAddMappingModalProps {
   visible: boolean;
   onClose: () => void;
   onCreated: (mapping: any) => void | Promise<void>;
+  editingMapping?: any | null;
+  existingMappings?: any[];
 }
 
 export const QuickAddMappingModal: React.FC<QuickAddMappingModalProps> = ({
   visible,
   onClose,
   onCreated,
+  editingMapping = null,
+  existingMappings = [],
 }) => {
   const { colors } = useTheme();
   const [clients, setClients] = useState<any[]>([]);
@@ -41,12 +45,31 @@ export const QuickAddMappingModal: React.FC<QuickAddMappingModalProps> = ({
   const [selectedWorkIds, setSelectedWorkIds] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
 
+  const isEditing = Boolean(editingMapping?._id);
+
   useEffect(() => {
     if (!visible) return;
-    setClientId('');
-    setSelectedWorkIds([]);
+    if (editingMapping?._id) {
+      const cId =
+        typeof editingMapping.clientId === 'object'
+          ? editingMapping.clientId?._id || editingMapping.clientId?.id || ''
+          : editingMapping.clientId || '';
+      const rawDate = editingMapping.workGivenDate || editingMapping.createdAt;
+      setClientId(String(cId));
+      setWorkGivenDate(
+        rawDate ? String(rawDate).slice(0, 10) : new Date().toISOString().slice(0, 10)
+      );
+      setSelectedWorkIds(
+        Array.isArray(editingMapping.workMasterIds)
+          ? editingMapping.workMasterIds.map(String)
+          : []
+      );
+    } else {
+      setClientId('');
+      setSelectedWorkIds([]);
+      setWorkGivenDate(new Date().toISOString().slice(0, 10));
+    }
     setWorkSearch('');
-    setWorkGivenDate(new Date().toISOString().slice(0, 10));
     setLoadingDeps(true);
     Promise.all([
       api.get('/clients?limit=200').catch(() => ({ data: { data: { clients: [] } } })),
@@ -57,7 +80,31 @@ export const QuickAddMappingModal: React.FC<QuickAddMappingModalProps> = ({
         setWorks((wRes.data?.data?.works || []).filter((w: any) => w.status === 'Active'));
       })
       .finally(() => setLoadingDeps(false));
-  }, [visible]);
+  }, [visible, editingMapping]);
+
+  const lockedWorkMap = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!clientId || existingMappings.length === 0) return map;
+    for (const m of existingMappings) {
+      if (editingMapping?._id && String(m._id) === String(editingMapping._id)) continue;
+      const mClientId = typeof m.clientId === 'object' ? m.clientId?._id : m.clientId;
+      if (String(mClientId || '') !== String(clientId)) continue;
+      const activeIds = Array.isArray(m.activeWorkMasterIds)
+        ? m.activeWorkMasterIds.map(String)
+        : Array.isArray(m.workMasterIds)
+        ? m.workMasterIds.map(String)
+        : [];
+      for (const wid of activeIds) {
+        if (!map.has(wid)) map.set(wid, m.mappingCode || 'Mapped');
+      }
+    }
+    return map;
+  }, [existingMappings, clientId, editingMapping]);
+
+  useEffect(() => {
+    if (lockedWorkMap.size === 0) return;
+    setSelectedWorkIds((prev) => prev.filter((id) => !lockedWorkMap.has(String(id))));
+  }, [lockedWorkMap]);
 
   const filteredWorks = useMemo(
     () => works.filter((w) => workMatchesSearch(w, workSearch)),
@@ -83,17 +130,29 @@ export const QuickAddMappingModal: React.FC<QuickAddMappingModalProps> = ({
     }
     try {
       setSaving(true);
-      const res = await api.post('/client-work-mappings', {
+      const payload = {
         clientId,
         workMasterIds: selectedWorkIds,
         workGivenDate: workGivenDate.trim() || undefined,
-      });
-      const created = res.data?.data;
-      Alert.alert('Mapping Created', `Mapping ${created?.mappingCode || ''} saved and selected.`);
-      await onCreated(created);
+      };
+      const res = isEditing
+        ? await api.put(`/client-work-mappings/${editingMapping._id}`, payload)
+        : await api.post('/client-work-mappings', payload);
+      const saved = res.data?.data;
+      Alert.alert(
+        isEditing ? 'Mapping Updated' : 'Mapping Created',
+        isEditing
+          ? `Mapping ${saved?.mappingCode || editingMapping?.mappingCode || ''} updated.`
+          : `Mapping ${saved?.mappingCode || ''} saved.`
+      );
+      await onCreated(saved);
       onClose();
     } catch (err: any) {
-      Alert.alert('Failed', err?.response?.data?.message || 'Failed to create client work mapping');
+      Alert.alert(
+        'Failed',
+        err?.response?.data?.message ||
+          (isEditing ? 'Failed to update client work mapping' : 'Failed to create client work mapping')
+      );
     } finally {
       setSaving(false);
     }
@@ -101,16 +160,20 @@ export const QuickAddMappingModal: React.FC<QuickAddMappingModalProps> = ({
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <SafeAreaView style={[styles.safe, { backgroundColor: colors.bg }]}>
+      <SafeAreaView edges={['top', 'bottom']} style={[styles.safe, { backgroundColor: colors.bg }]}>
         <View style={[styles.header, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
           <View style={styles.headerLeft}>
             <View style={[styles.iconBox, { backgroundColor: colors.brandSoft }]}>
               <Ionicons name="layers" size={18} color={colors.brand} />
             </View>
             <View style={styles.flex}>
-              <Text style={[styles.title, { color: colors.textPrimary }]}>New Client Work Mapping</Text>
+              <Text style={[styles.title, { color: colors.textPrimary }]}>
+                {isEditing ? 'Edit Client Work Mapping' : 'New Client Work Mapping'}
+              </Text>
               <Text style={[styles.subtitle, { color: colors.textMuted }]}>
-                Saves to Client Work Mapping &amp; selects it immediately
+                {isEditing
+                  ? `${editingMapping?.mappingCode || ''} · Update mapped works & date`
+                  : 'Select client, legal works & work given date'}
               </Text>
             </View>
           </View>
@@ -188,6 +251,8 @@ export const QuickAddMappingModal: React.FC<QuickAddMappingModalProps> = ({
                 works={filteredWorks}
                 selectedIds={selectedWorkIds}
                 onChange={setSelectedWorkIds}
+                lockedMap={lockedWorkMap.size > 0 ? lockedWorkMap : undefined}
+                lockedBadgePrefix="Mapped"
                 emptyMessage="No active works found."
               />
             )}
@@ -211,7 +276,7 @@ export const QuickAddMappingModal: React.FC<QuickAddMappingModalProps> = ({
             ) : (
               <>
                 <Ionicons name="checkmark" size={16} color="#FFFFFF" />
-                <Text style={styles.submitText}>Save Mapping</Text>
+                <Text style={styles.submitText}>{isEditing ? 'Update Mapping' : 'Save Mapping'}</Text>
               </>
             )}
           </TouchableOpacity>

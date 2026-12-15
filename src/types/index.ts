@@ -10,6 +10,9 @@ export type UserRole =
 export const isAdminRole = (role?: string): boolean =>
   role === 'Super Admin' || role === 'CA Admin' || role === 'Manager';
 
+export const isTopAdminRole = (role?: string): boolean =>
+  role === 'Super Admin' || role === 'CA Admin';
+
 export const isDocOnlyRole = (role?: string): boolean => role === 'Doc Only';
 
 export interface User {
@@ -118,6 +121,22 @@ export interface SubWorkNode {
 }
 
 export type JobTypeOption = 'Client Work' | 'In House' | 'Outhouse' | 'Others' | 'Internal';
+
+export interface EmployeeAccountSecurityItem {
+  employeeId: string | null;
+  userId: string | null;
+  employeeCode: string;
+  name: string;
+  email: string;
+  mobile: string;
+  designation: string;
+  department: string;
+  role: string;
+  hasPortalAccount: boolean;
+  loginEnabled: boolean;
+  status: 'active' | 'blocked';
+  portalPassword: string | null;
+}
 
 export const normalizeJobType = (jobType?: string | null): string =>
   jobType === 'Internal' ? 'In House' : jobType || 'Client Work';

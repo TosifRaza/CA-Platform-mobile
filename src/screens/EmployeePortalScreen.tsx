@@ -433,8 +433,18 @@ export const EmployeePortalScreen: React.FC<EmployeePortalScreenProps> = ({
                 <TouchableOpacity
                   onPress={(e) => {
                     e.stopPropagation?.();
+                    const activeWorkTeam = (
+                      Array.isArray(job.employeeAssignments)
+                        ? job.employeeAssignments.filter(
+                            (a: any) => a.isActive !== false && a.assignmentType !== 'Doc Only'
+                          )
+                        : []
+                    );
+                    const isTeamJob =
+                      activeWorkTeam.length > 1 ||
+                      (Array.isArray(job.employeeIds) && job.employeeIds.length > 1);
                     setSubmitJob(job);
-                    setSubmissionScope('Full Job');
+                    setSubmissionScope(isTeamJob ? 'My Part' : 'Full Job');
                     setSubmissionRemarks('');
                   }}
                   style={[styles.outlineAction, { backgroundColor: colors.emeraldBg, borderColor: colors.emeraldBorder }]}
