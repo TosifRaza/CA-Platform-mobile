@@ -5,8 +5,8 @@ import {
   FlatList,
   Image,
   ImageBackground,
+  Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -54,6 +54,13 @@ export const JobViewScreen: React.FC = () => {
   const [activePicker, setActivePicker] = useState<
     'type' | 'client' | 'employee' | 'status' | null
   >(null);
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+
+  const activeFilterCount =
+    (jobTypeFilters.length > 0 ? 1 : 0) +
+    (clientFilters.length > 0 ? 1 : 0) +
+    (employeeFilters.length > 0 ? 1 : 0) +
+    (statusFilters.length > 0 ? 1 : 0);
 
   const loadJobs = useCallback(async (silentOrPull = false) => {
     try {
@@ -534,8 +541,8 @@ export const JobViewScreen: React.FC = () => {
 
       {/* Main Content over Unified Surface */}
       <View style={styles.flex}>
-        {/* Full-Width Horizontal Search Bar */}
-        <View style={styles.fullSearchSection}>
+        {/* Search Bar + Single Unified Filter Trigger */}
+        <View style={styles.searchFilterRow}>
           <View
             style={[
               styles.fullSearchWrap,
@@ -559,7 +566,7 @@ export const JobViewScreen: React.FC = () => {
               value={search}
               onChangeText={setSearch}
               returnKeyType="search"
-              placeholder="Search client, company, PAN, job..."
+              placeholder="Search client, PAN, job..."
               placeholderTextColor={colors.textMuted}
               autoCapitalize="none"
               style={[styles.fullSearchInput, { color: colors.textPrimary }]}
@@ -570,139 +577,64 @@ export const JobViewScreen: React.FC = () => {
               </TouchableOpacity>
             )}
           </View>
-        </View>
 
-        {/* Horizontal Filter Pills */}
-        <View style={styles.filterSection}>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.filterPills}
+          <TouchableOpacity
+            onPress={() => setFilterSheetOpen(true)}
+            activeOpacity={0.8}
+            style={[
+              styles.singleFilterBtn,
+              {
+                backgroundColor:
+                  activeFilterCount > 0
+                    ? isDark
+                      ? '#1E3A8A'
+                      : '#0F2952'
+                    : isDark
+                    ? colors.cardSolid
+                    : 'rgba(255, 255, 255, 0.94)',
+                borderColor:
+                  activeFilterCount > 0
+                    ? isDark
+                      ? '#3B82F6'
+                      : '#0F2952'
+                    : isDark
+                    ? colors.border
+                    : '#CEE0F7',
+              },
+            ]}
           >
-            {hasActiveFilter && (
-              <TouchableOpacity
-                onPress={resetAllFilters}
-                style={[styles.filterChip, { backgroundColor: colors.roseBg, borderColor: colors.roseBorder }]}
-              >
-                <Ionicons name="close" size={13} color={colors.rose} />
-                <Text style={[styles.filterChipText, { color: colors.rose }]}>Clear</Text>
-              </TouchableOpacity>
+            <Ionicons
+              name="options-outline"
+              size={16}
+              color={
+                activeFilterCount > 0
+                  ? '#FFFFFF'
+                  : isDark
+                  ? colors.textPrimary
+                  : '#0F2952'
+              }
+            />
+            <Text
+              style={[
+                styles.singleFilterText,
+                {
+                  color:
+                    activeFilterCount > 0
+                      ? '#FFFFFF'
+                      : isDark
+                      ? colors.textPrimary
+                      : '#0F2952',
+                },
+              ]}
+            >
+              Filter
+            </Text>
+            {activeFilterCount > 0 && (
+              <View style={styles.filterCountBadge}>
+                <Text style={styles.filterCountText}>{activeFilterCount}</Text>
+              </View>
             )}
-
-            <TouchableOpacity
-              onPress={() => setActivePicker('type')}
-              style={[
-                styles.filterChip,
-                styles.primaryTypePill,
-                {
-                  backgroundColor: isDark ? '#1E3A8A' : '#0F2952',
-                  borderColor: isDark ? '#3B82F6' : '#0F2952',
-                },
-              ]}
-            >
-              <Ionicons name="grid" size={13} color="#FFFFFF" />
-              <Text numberOfLines={1} style={[styles.filterChipText, { color: '#FFFFFF' }]}>
-                {activeTypeLabel}
-              </Text>
-              <Ionicons name="chevron-down" size={13} color="rgba(255,255,255,0.85)" />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => setActivePicker('client')}
-              style={[
-                styles.filterChip,
-                {
-                  backgroundColor:
-                    clientFilters.length > 0
-                      ? colors.brandSoft
-                      : isDark
-                      ? colors.cardSolid
-                      : 'rgba(255, 255, 255, 0.92)',
-                  borderColor:
-                    clientFilters.length > 0
-                      ? colors.brand
-                      : isDark
-                      ? colors.border
-                      : '#CEE0F7',
-                },
-              ]}
-            >
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.filterChipText,
-                  { color: clientFilters.length > 0 ? colors.brandText : colors.textPrimary },
-                ]}
-              >
-                {activeClientLabel}
-              </Text>
-              <Ionicons name="chevron-down" size={13} color={colors.textSecondary} />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => setActivePicker('employee')}
-              style={[
-                styles.filterChip,
-                {
-                  backgroundColor:
-                    employeeFilters.length > 0
-                      ? colors.brandSoft
-                      : isDark
-                      ? colors.cardSolid
-                      : 'rgba(255, 255, 255, 0.92)',
-                  borderColor:
-                    employeeFilters.length > 0
-                      ? colors.brand
-                      : isDark
-                      ? colors.border
-                      : '#CEE0F7',
-                },
-              ]}
-            >
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.filterChipText,
-                  { color: employeeFilters.length > 0 ? colors.brandText : colors.textPrimary },
-                ]}
-              >
-                {activeEmpLabel}
-              </Text>
-              <Ionicons name="chevron-down" size={13} color={colors.textSecondary} />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => setActivePicker('status')}
-              style={[
-                styles.filterChip,
-                {
-                  backgroundColor:
-                    statusFilters.length > 0
-                      ? colors.brandSoft
-                      : isDark
-                      ? colors.cardSolid
-                      : 'rgba(255, 255, 255, 0.92)',
-                  borderColor:
-                    statusFilters.length > 0
-                      ? colors.brand
-                      : isDark
-                      ? colors.border
-                      : '#CEE0F7',
-                },
-              ]}
-            >
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.filterChipText,
-                  { color: statusFilters.length > 0 ? colors.brandText : colors.textPrimary },
-                ]}
-              >
-                {activeStatusLabel}
-              </Text>
-              <Ionicons name="chevron-down" size={13} color={colors.textSecondary} />
-            </TouchableOpacity>
-          </ScrollView>
+          </TouchableOpacity>
         </View>
 
         {loading ? (
@@ -823,6 +755,148 @@ export const JobViewScreen: React.FC = () => {
         )}
       </View>
 
+      {filterSheetOpen && (
+        <View style={styles.filterOverlay}>
+          <Pressable
+            style={styles.filterBackdrop}
+            onPress={() => setFilterSheetOpen(false)}
+          />
+          <View
+            style={[
+              styles.filterSheet,
+              {
+                backgroundColor: isDark ? colors.cardSolid : '#FFFFFF',
+                borderColor: isDark ? colors.border : '#D7E5FA',
+                paddingBottom: Math.max(insets.bottom, 14) + 10,
+              },
+            ]}
+          >
+            <View style={styles.filterSheetHandle} />
+
+            <View
+              style={[
+                styles.filterSheetHeader,
+                { borderBottomColor: isDark ? colors.border : '#E5EEF9' },
+              ]}
+            >
+              <View style={styles.filterSheetTitleWrap}>
+                <Ionicons name="options-outline" size={18} color={colors.brand} />
+                <Text style={[styles.filterSheetTitle, { color: colors.textPrimary }]}>
+                  Filter Jobs
+                </Text>
+              </View>
+              <TouchableOpacity onPress={() => setFilterSheetOpen(false)} hitSlop={10}>
+                <Ionicons name="close" size={20} color={colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            {[
+              {
+                key: 'type' as const,
+                icon: 'grid-outline' as const,
+                title: 'Job Type',
+                value: activeTypeLabel,
+                active: jobTypeFilters.length > 0,
+              },
+              {
+                key: 'client' as const,
+                icon: 'business-outline' as const,
+                title: 'Client',
+                value: activeClientLabel,
+                active: clientFilters.length > 0,
+              },
+              {
+                key: 'employee' as const,
+                icon: 'people-outline' as const,
+                title: 'Employee',
+                value: activeEmpLabel,
+                active: employeeFilters.length > 0,
+              },
+              {
+                key: 'status' as const,
+                icon: 'flag-outline' as const,
+                title: 'Status',
+                value: activeStatusLabel,
+                active: statusFilters.length > 0,
+              },
+            ].map((row, idx, arr) => (
+              <TouchableOpacity
+                key={row.key}
+                activeOpacity={0.7}
+                onPress={() => setActivePicker(row.key)}
+                style={[
+                  styles.filterSheetRow,
+                  idx < arr.length - 1 && {
+                    borderBottomWidth: StyleSheet.hairlineWidth,
+                    borderBottomColor: isDark ? colors.border : '#E5EEF9',
+                  },
+                ]}
+              >
+                <View style={styles.filterSheetRowLeft}>
+                  <Ionicons
+                    name={row.icon}
+                    size={17}
+                    color={row.active ? colors.brand : colors.textSecondary}
+                  />
+                  <Text style={[styles.filterSheetRowLabel, { color: colors.textPrimary }]}>
+                    {row.title}
+                  </Text>
+                </View>
+
+                <View style={styles.filterSheetRowRight}>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.filterSheetRowVal,
+                      {
+                        color: row.active ? colors.brandText : colors.textSecondary,
+                        fontWeight: row.active ? '700' : '500',
+                      },
+                    ]}
+                  >
+                    {row.value}
+                  </Text>
+                  <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+                </View>
+              </TouchableOpacity>
+            ))}
+
+            <View style={styles.filterSheetFooter}>
+              <TouchableOpacity
+                onPress={() => {
+                  resetAllFilters();
+                  setFilterSheetOpen(false);
+                }}
+                disabled={!hasActiveFilter}
+                style={[
+                  styles.filterSheetResetBtn,
+                  {
+                    borderColor: isDark ? colors.border : '#CEE0F7',
+                    opacity: hasActiveFilter ? 1 : 0.45,
+                  },
+                ]}
+              >
+                <Text style={[styles.filterSheetResetText, { color: colors.textSecondary }]}>
+                  Clear All
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => setFilterSheetOpen(false)}
+                style={[
+                  styles.filterSheetApplyBtn,
+                  { backgroundColor: isDark ? colors.brand : '#0F2952' },
+                ]}
+              >
+                <Text style={styles.filterSheetApplyText}>
+                  Done ({filteredJobs.length})
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      )}
+
       <FilterPickerModal
         visible={Boolean(activePicker)}
         title={pickerConfig.title}
@@ -906,28 +980,35 @@ const styles = StyleSheet.create({
     color: 'rgba(226, 232, 240, 0.88)',
   },
   heroTaglineRow: {
-    paddingLeft: 4,
+    marginLeft: 54,
   },
   heroTaglineText: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontStyle: 'italic',
-    fontWeight: '500',
-    color: 'rgba(226, 232, 240, 0.82)',
+    fontWeight: '600',
+    color: '#FFFFFF',
     letterSpacing: 0.4,
+    textShadowColor: 'rgba(11, 23, 48, 0.95)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
   },
-  fullSearchSection: {
-    paddingHorizontal: 14,
-    paddingTop: 6,
-    paddingBottom: 2,
-  },
-  fullSearchWrap: {
+  searchFilterRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 9,
+    paddingHorizontal: 14,
+    paddingTop: 8,
+    paddingBottom: 6,
+  },
+  fullSearchWrap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
     borderWidth: 1,
     borderRadius: 999,
-    paddingHorizontal: 14,
-    paddingVertical: 9.5,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
     shadowColor: '#0F172A',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
@@ -939,32 +1020,144 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     paddingVertical: 0,
   },
-  filterSection: {
-    paddingTop: 8,
-    paddingBottom: 6,
-  },
-  filterPills: {
-    paddingHorizontal: 14,
-    gap: 8,
-  },
-  filterChip: {
+  singleFilterBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 7.5,
-    borderRadius: 999,
+    gap: 6,
     borderWidth: 1,
-    maxWidth: 165,
-  },
-  primaryTypePill: {
-    shadowColor: '#0F2952',
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 9.5,
+    shadowColor: '#0F172A',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15,
-    shadowRadius: 4,
-    elevation: 2,
+    shadowOpacity: 0.04,
+    shadowRadius: 5,
+    elevation: 1,
   },
-  filterChipText: { fontSize: 12, fontWeight: '700' },
+  singleFilterText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  filterCountBadge: {
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 5,
+    backgroundColor: '#D4AF37',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterCountText: {
+    color: '#0F2952',
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  filterOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 50,
+    justifyContent: 'flex-end',
+  },
+  filterBackdrop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(10, 22, 48, 0.42)',
+  },
+  filterSheet: {
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    borderTopWidth: 1,
+    paddingHorizontal: 18,
+    paddingTop: 10,
+  },
+  filterSheetHandle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(148, 163, 184, 0.45)',
+    alignSelf: 'center',
+    marginBottom: 10,
+  },
+  filterSheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  filterSheetTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  filterSheetTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  filterSheetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 14,
+    gap: 12,
+  },
+  filterSheetRowLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  filterSheetRowLabel: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  filterSheetRowRight: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 6,
+  },
+  filterSheetRowVal: {
+    fontSize: 13,
+    maxWidth: 180,
+    textAlign: 'right',
+  },
+  filterSheetFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 12,
+  },
+  filterSheetResetBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterSheetResetText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  filterSheetApplyBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterSheetApplyText: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
   listContent: {
     paddingHorizontal: 14,
     paddingTop: 6,
