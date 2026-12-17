@@ -3,6 +3,8 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Image,
+  ImageBackground,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -12,26 +14,28 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused, useNavigation } from '@react-navigation/native';
+import { StatusBar } from 'expo-status-bar';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { EmployeeItem, isAdminRole, normalizeJobType } from '../types';
-import {
-  getJobEmployees,
-  getJobWorks,
-} from '../utils/jobHelpers';
-import { getEmployeeLiveStatus, getJobLiveStatus } from '../utils/jobStatusHelper';
-import { AppHeader } from '../components/common/AppHeader';
+import { getJobEmployees, getJobWorks } from '../utils/jobHelpers';
+import { getJobLiveStatus } from '../utils/jobStatusHelper';
 import { FilterPickerModal, PickerOption } from '../components/common/FilterPickerModal';
-import { ScreenBackground } from '../components/common/ScreenBackground';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { AddNewJobModal } from '../components/jobs/AddNewJobModal';
 
+const CA_EMBLEM = require('../../assets/ca-emblem.png');
+const JOBVIEW_HEADER_BG = require('../../assets/ca-jobview-header-bg.jpg');
+
 export const JobViewScreen: React.FC = () => {
   const navigation = useNavigation<any>();
+  const isFocused = useIsFocused();
+  const insets = useSafeAreaInsets();
   const { user } = useAuth();
-  const { colors } = useTheme();
+  const { isDark, colors } = useTheme();
   const isAdminOrCA = isAdminRole(user?.role);
 
   const [jobs, setJobs] = useState<any[]>([]);
@@ -41,7 +45,6 @@ export const JobViewScreen: React.FC = () => {
 
   // Combined Multi-Filters (all filters work together simultaneously)
   const [search, setSearch] = useState('');
-  const [searchExpanded, setSearchExpanded] = useState(false);
   const [jobTypeFilters, setJobTypeFilters] = useState<string[]>([]);
   const [clientFilters, setClientFilters] = useState<string[]>([]);
   const [employeeFilters, setEmployeeFilters] = useState<string[]>([]);
@@ -288,27 +291,52 @@ export const JobViewScreen: React.FC = () => {
       ? statusFilters[0]
       : `${statusFilters.length} Statuses`;
 
-  const getAvatarTheme = (seed: string) => {
-    const palette = [
-      { bg: colors.brandSoft, border: colors.brandBorder, text: colors.brandText, accent: colors.brand },
-      { bg: colors.indigoBg, border: colors.indigoBorder, text: colors.indigo, accent: colors.indigo },
-      { bg: colors.tealBg, border: colors.tealBorder, text: colors.teal, accent: colors.teal },
-      { bg: colors.purpleBg, border: colors.purpleBorder, text: colors.purple, accent: colors.purple },
-      { bg: colors.emeraldBg, border: colors.emeraldBorder, text: colors.emerald, accent: colors.emerald },
-    ];
-    let hash = 0;
-    for (let i = 0; i < seed.length; i += 1) {
-      hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  const getStatusAvatarTheme = (tone: string) => {
+    if (tone === 'emerald') {
+      return { bg: colors.emeraldBg, icon: colors.emerald };
     }
-    return palette[hash % palette.length];
+    if (tone === 'amber') {
+      return { bg: colors.amberBg, icon: colors.amber };
+    }
+    if (tone === 'rose') {
+      return { bg: colors.roseBg, icon: colors.rose };
+    }
+    if (tone === 'purple' || tone === 'indigo') {
+      return { bg: colors.indigoBg, icon: colors.indigo };
+    }
+    return { bg: colors.brandSoft, icon: isDark ? '#93C5FD' : '#0F2952' };
   };
 
-  const renderJobCard = ({ item: job }: { item: any }) => {
+  const unassignedJobsCount = useMemo(
+    () =>
+      filteredJobs.filter((j) => j.status === 'Unassigned' || getJobEmployees(j).length === 0)
+        .length,
+    [filteredJobs]
+  );
+
+  const summaryCardTitle = useMemo(() => {
+    if (clientFilters.length === 1) {
+      return clientOptions.find((c) => c.value === clientFilters[0])?.label || 'Selected Client';
+    }
+    if (filteredJobs.length > 0) {
+      const uniqueNames = new Set(
+        filteredJobs.map(
+          (j) => j.companyName || j.clientId?.businessName || j.clientId?.name || 'Client'
+        )
+      );
+      if (uniqueNames.size === 1) return Array.from(uniqueNames)[0];
+    }
+    return 'All Clients Overview';
+  }, [clientFilters, clientOptions, filteredJobs]);
+
+  const isFilteringUnassigned =
+    statusFilters.length === 1 && statusFilters[0] === 'Unassigned';
+
+  const renderJobCard = ({ item: job, index }: { item: any; index: number }) => {
     const companyName =
       job.companyName || job.clientId?.businessName || job.clientId?.name || 'Client';
-    const clientName = job.clientId?.name || '';
     const liveStatus = getJobLiveStatus(job);
-    const theme = getAvatarTheme(companyName);
+    const avatarTheme = getStatusAvatarTheme(liveStatus.tone);
     const displayJobType = normalizeJobType(job.jobType);
     const showJobTypeTag =
       displayJobType === 'In House' ||
@@ -321,405 +349,362 @@ export const JobViewScreen: React.FC = () => {
         ? 'amber'
         : 'slate';
     const teamEmps = job.status === 'Unassigned' ? [] : getJobEmployees(job);
-    const assignList: any[] = Array.isArray(job.employeeAssignments)
-      ? job.employeeAssignments
-      : [];
-    const teamStatusCounts = new Map<string, { count: number; color: string }>();
-    for (const emp of teamEmps) {
-      const eid = String(emp?._id || emp?.id || '');
-      const rec = assignList.find(
-        (a: any) => String(a.employeeId?._id || a.employeeId) === eid && a.isActive !== false
-      );
-      const empLive = getEmployeeLiveStatus(rec, true);
-      const key = empLive.shortLabel;
-      const dotColor =
-        empLive.tone === 'emerald'
-          ? '#10B981'
-          : empLive.tone === 'rose'
-          ? '#F43F5E'
-          : empLive.tone === 'blue'
-          ? '#2563EB'
-          : empLive.tone === 'indigo'
-          ? '#6366F1'
-          : empLive.tone === 'purple'
-          ? '#8B5CF6'
-          : '#F59E0B';
-      const prev = teamStatusCounts.get(key);
-      if (prev) prev.count += 1;
-      else teamStatusCounts.set(key, { count: 1, color: dotColor });
-    }
     const transfersCount = Array.isArray(job.switchHistory) ? job.switchHistory.length : 0;
     const canQuickAssign = isAdminOrCA && teamEmps.length === 0 && job.status !== 'Completed';
+    const isLast = index === filteredJobs.length - 1;
 
     return (
       <TouchableOpacity
-        activeOpacity={0.78}
+        activeOpacity={0.76}
         onPress={() => navigation.navigate('JobDetails', { job, allEmployees })}
-        style={[styles.jobCard, { backgroundColor: colors.card, borderColor: colors.border }]}
+        style={[
+          styles.jobRow,
+          !isLast && {
+            borderBottomWidth: 1,
+            borderBottomColor: isDark ? colors.border : '#D5E2F6',
+          },
+        ]}
       >
-        <View style={[styles.avatarBadge, { backgroundColor: theme.bg, borderColor: theme.border }]}>
-          <Ionicons name="business" size={20} color={theme.text} />
+        <View style={[styles.avatarCircle, { backgroundColor: avatarTheme.bg }]}>
+          <Ionicons name="business" size={21} color={avatarTheme.icon} />
         </View>
 
-        <View style={styles.cardBody}>
-          <View style={styles.cardTopRow}>
-            <Text numberOfLines={1} style={[styles.companyName, { color: colors.textPrimary }]}>
-              {companyName}
-            </Text>
-            <View style={styles.statusWrap}>
-              <StatusBadge label={liveStatus.label} tone={liveStatus.tone} showDot compact />
-            </View>
-          </View>
-
-          {!!clientName && clientName !== companyName && (
-            <View style={styles.clientSubRow}>
-              <Ionicons name="person-outline" size={11.5} color={colors.textMuted} />
-              <Text numberOfLines={1} style={[styles.clientSub, { color: colors.textSecondary }]}>
-                {clientName}
+        <View style={styles.rowBody}>
+          <View style={styles.rowMainSplit}>
+            <View style={styles.rowLeftCol}>
+              <Text numberOfLines={1} style={[styles.companyName, { color: colors.textPrimary }]}>
+                {companyName}
               </Text>
-            </View>
-          )}
-
-          {/* Team Avatars, Live Summary & Transfer Count */}
-          <View style={styles.teamSummaryRow}>
-            {teamEmps.length > 0 ? (
-              <View style={styles.teamLeftWrap}>
-                <View style={styles.miniAvatarStack}>
-                  {teamEmps.slice(0, 3).map((emp: any, idx: number) => (
-                    <View
-                      key={String(emp?._id || emp?.id || idx)}
-                      style={[
-                        styles.miniAvatar,
-                        {
-                          backgroundColor: colors.brandSoft,
-                          borderColor: colors.brandBorder,
-                          marginLeft: idx === 0 ? 0 : -4,
-                        },
-                      ]}
-                    >
-                      <Text style={[styles.miniAvatarText, { color: colors.brandText }]}>
-                        {(emp?.name || 'E').charAt(0).toUpperCase()}
-                      </Text>
-                    </View>
-                  ))}
-                  {teamEmps.length > 3 && (
-                    <View
-                      style={[
-                        styles.miniAvatar,
-                        {
-                          backgroundColor: colors.cardSecondary,
-                          borderColor: colors.border,
-                          marginLeft: -4,
-                        },
-                      ]}
-                    >
-                      <Text style={[styles.miniAvatarText, { color: colors.textSecondary }]}>
-                        +{teamEmps.length - 3}
-                      </Text>
-                    </View>
-                  )}
-                </View>
-
-                <View style={styles.teamStatusList}>
-                  {Array.from(teamStatusCounts.entries()).map(([lbl, info]) => (
-                    <View key={lbl} style={styles.teamStatusItem}>
-                      <View style={[styles.teamDot, { backgroundColor: info.color }]} />
-                      <Text style={[styles.teamStatusText, { color: colors.textSecondary }]}>
-                        {info.count} {lbl}
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-              </View>
-            ) : (
-              <Text style={[styles.unassignedText, { color: colors.textMuted }]}>
-                Unassigned
-              </Text>
-            )}
-
-            {transfersCount > 0 && (
-              <View
-                style={[
-                  styles.transferCountChip,
-                  { backgroundColor: colors.purpleBg, borderColor: colors.purpleBorder },
-                ]}
-              >
-                <Ionicons name="repeat" size={11} color={colors.purple} />
-                <Text style={[styles.transferCountText, { color: colors.purple }]}>
-                  {transfersCount}
-                </Text>
-              </View>
-            )}
-          </View>
-
-          <View style={styles.cardBottomRow}>
-            <View style={styles.cardBottomLeft}>
-              <View
-                style={[
-                  styles.panChip,
-                  { backgroundColor: colors.cardSecondary, borderColor: colors.border },
-                ]}
-              >
-                <Ionicons name="briefcase-outline" size={10} color={colors.textMuted} />
-                <Text numberOfLines={1} style={[styles.panValue, { color: colors.textPrimary }]}>
+              <View style={styles.jobCodeLine}>
+                <Text numberOfLines={1} style={[styles.jobCodeText, { color: colors.textMuted }]}>
                   {job.jobCode || 'JOB'}
                 </Text>
+                {showJobTypeTag && (
+                  <StatusBadge label={displayJobType} tone={jobTypeTone} compact />
+                )}
               </View>
-              {showJobTypeTag && (
-                <StatusBadge label={displayJobType} tone={jobTypeTone} compact />
-              )}
             </View>
 
-            <View style={styles.cardRightActions}>
-              {canQuickAssign && (
-                <TouchableOpacity
-                  onPress={(e) => {
-                    e.stopPropagation?.();
-                    navigation.navigate('JobDetails', {
-                      job,
-                      allEmployees,
-                      initialTab: 'team',
-                      openAssignInitially: true,
-                    });
-                  }}
-                  style={[
-                    styles.quickAssignBtn,
-                    { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder },
-                  ]}
-                >
-                  <Ionicons name="person-add-outline" size={10.5} color={colors.brand} />
-                  <Text style={[styles.quickAssignText, { color: colors.brandText }]}>
-                    Assign
-                  </Text>
-                </TouchableOpacity>
-              )}
-              {isAdminOrCA && (
-                <TouchableOpacity
-                  disabled={deletingId === job._id}
-                  onPress={(e) => {
-                    e.stopPropagation?.();
-                    handleDeleteJob(job);
-                  }}
-                  style={[
-                    styles.deleteBtn,
-                    { backgroundColor: colors.roseBg, borderColor: colors.roseBorder },
-                  ]}
-                >
-                  <Ionicons name="trash-outline" size={12} color={colors.rose} />
-                </TouchableOpacity>
-              )}
-              <View
-                style={[
-                  styles.arrowBox,
-                  { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder },
-                ]}
-              >
-                <Ionicons name="chevron-forward" size={13.5} color={colors.brand} />
+            <View style={styles.rowRightCol}>
+              <StatusBadge label={liveStatus.label} tone={liveStatus.tone} showDot compact />
+
+              <View style={styles.rowActionsLine}>
+                {canQuickAssign && (
+                  <TouchableOpacity
+                    onPress={(e) => {
+                      e.stopPropagation?.();
+                      navigation.navigate('JobDetails', {
+                        job,
+                        allEmployees,
+                        initialTab: 'team',
+                        openAssignInitially: true,
+                      });
+                    }}
+                    style={[
+                      styles.actionPillBtn,
+                      { backgroundColor: colors.cardSolid, borderColor: colors.border },
+                    ]}
+                  >
+                    <Ionicons
+                      name="person-add-outline"
+                      size={12}
+                      color={isDark ? '#93C5FD' : '#0F2952'}
+                    />
+                    <Text
+                      style={[
+                        styles.actionPillText,
+                        { color: isDark ? '#93C5FD' : '#0F2952' },
+                      ]}
+                    >
+                      Assign
+                    </Text>
+                  </TouchableOpacity>
+                )}
+
+                {!canQuickAssign && transfersCount > 0 && (
+                  <TouchableOpacity
+                    onPress={(e) => {
+                      e.stopPropagation?.();
+                      navigation.navigate('JobDetails', {
+                        job,
+                        allEmployees,
+                        initialTab: 'history',
+                      });
+                    }}
+                    style={[
+                      styles.actionPillBtn,
+                      { backgroundColor: colors.cardSolid, borderColor: colors.border },
+                    ]}
+                  >
+                    <Ionicons
+                      name="repeat"
+                      size={12}
+                      color={isDark ? '#93C5FD' : '#0F2952'}
+                    />
+                    <Text
+                      style={[
+                        styles.actionPillText,
+                        { color: isDark ? '#93C5FD' : '#0F2952' },
+                      ]}
+                    >
+                      {transfersCount}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+
+                {isAdminOrCA && (
+                  <TouchableOpacity
+                    disabled={deletingId === job._id}
+                    onPress={(e) => {
+                      e.stopPropagation?.();
+                      handleDeleteJob(job);
+                    }}
+                    style={[
+                      styles.deleteCircleBtn,
+                      { backgroundColor: colors.roseBg, borderColor: colors.roseBorder },
+                    ]}
+                    accessibilityLabel={`Delete ${job.jobCode || 'job'}`}
+                  >
+                    {deletingId === job._id ? (
+                      <ActivityIndicator size="small" color={colors.rose} />
+                    ) : (
+                      <Ionicons name="trash-outline" size={13} color={colors.rose} />
+                    )}
+                  </TouchableOpacity>
+                )}
               </View>
             </View>
           </View>
         </View>
+
+        <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
       </TouchableOpacity>
     );
   };
 
   return (
-    <View style={[styles.screen, { backgroundColor: colors.bg }]}>
-      <AppHeader
-        title="Job View"
-        subtitle={`${filteredJobs.length} ${filteredJobs.length === 1 ? 'Job' : 'Jobs'} · Live Tracker`}
-        rightContent={
-          <TouchableOpacity
-            activeOpacity={0.8}
-            onPress={() => setSearchExpanded(true)}
-            accessibilityLabel="Search jobs"
+    <View style={[styles.screen, { backgroundColor: isDark ? colors.bg : '#EAF1FD' }]}>
+      {isFocused && <StatusBar style="light" />}
+
+      {/* CA ProFlow Navy & Gold Chart Banner Header */}
+      <View style={[styles.heroHeaderWrap, { backgroundColor: isDark ? '#0B1730' : '#0E244D' }]}>
+        <ImageBackground
+          source={JOBVIEW_HEADER_BG}
+          resizeMode="cover"
+          imageStyle={{ opacity: isDark ? 0.25 : 1 }}
+        >
+          <View
             style={[
-              styles.headerSearchPill,
+              styles.heroHeaderContent,
+              { paddingTop: Math.max(insets.top, 8) + 12 },
+            ]}
+          >
+            <View style={styles.heroTopRow}>
+              <View style={styles.heroBrandLeft}>
+                <View style={styles.caMonogramCircle}>
+                  <Image source={CA_EMBLEM} style={styles.caMonogramImage} resizeMode="contain" />
+                </View>
+                <View style={styles.heroTitleWrap}>
+                  <Text numberOfLines={1} style={styles.heroTitle}>
+                    Job View
+                  </Text>
+                  <Text numberOfLines={1} style={styles.heroSubtitle}>
+                    {filteredJobs.length} {filteredJobs.length === 1 ? 'Job' : 'Jobs'} · Live Tracker
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            <View style={styles.heroTaglineRow}>
+              <Text style={styles.heroTaglineText}>Audit  •  Assurance  •  Compliance</Text>
+            </View>
+          </View>
+
+          {/* Soft Feathered Fade into Unified Ice-Blue Surface */}
+          {!isDark && (
+            <View pointerEvents="none" style={styles.headerFadeOverlay}>
+              <View style={[styles.headerFadeStep, { backgroundColor: 'rgba(234, 241, 253, 0.14)' }]} />
+              <View style={[styles.headerFadeStep, { backgroundColor: 'rgba(234, 241, 253, 0.42)' }]} />
+              <View style={[styles.headerFadeStep, { backgroundColor: 'rgba(234, 241, 253, 0.76)' }]} />
+              <View style={[styles.headerFadeStep, { backgroundColor: '#EAF1FD' }]} />
+            </View>
+          )}
+        </ImageBackground>
+      </View>
+
+      {/* Main Content over Unified Surface */}
+      <View style={styles.flex}>
+        {/* Full-Width Horizontal Search Bar */}
+        <View style={styles.fullSearchSection}>
+          <View
+            style={[
+              styles.fullSearchWrap,
               {
-                backgroundColor: colors.bg,
-                borderColor: search.length > 0 ? colors.brand : colors.border,
+                backgroundColor: isDark ? colors.cardSolid : 'rgba(255, 255, 255, 0.94)',
+                borderColor:
+                  search.length > 0
+                    ? colors.brand
+                    : isDark
+                    ? colors.border
+                    : '#CEE0F7',
               },
             ]}
           >
             <Ionicons
-              name="search"
-              size={14}
+              name="search-outline"
+              size={17}
               color={search.length > 0 ? colors.brand : colors.textMuted}
             />
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.headerSearchText,
-                { color: search.length > 0 ? colors.textPrimary : colors.textMuted },
-              ]}
-            >
-              {search.length > 0 ? search : 'Search...'}
-            </Text>
+            <TextInput
+              value={search}
+              onChangeText={setSearch}
+              returnKeyType="search"
+              placeholder="Search client, company, PAN, job..."
+              placeholderTextColor={colors.textMuted}
+              autoCapitalize="none"
+              style={[styles.fullSearchInput, { color: colors.textPrimary }]}
+            />
             {search.length > 0 && (
-              <TouchableOpacity
-                onPress={(e) => {
-                  e.stopPropagation();
-                  setSearch('');
-                }}
-                hitSlop={8}
-              >
-                <Ionicons name="close-circle" size={15} color={colors.textMuted} />
+              <TouchableOpacity onPress={() => setSearch('')} hitSlop={8}>
+                <Ionicons name="close-circle" size={17} color={colors.textMuted} />
               </TouchableOpacity>
             )}
-          </TouchableOpacity>
-        }
-        fullWidthContent={
-          searchExpanded ? (
-            <View style={styles.expandedSearchRow}>
-              <TouchableOpacity
-                onPress={() => setSearchExpanded(false)}
-                accessibilityLabel="Close search"
-                style={[
-                  styles.backSearchBtn,
-                  { backgroundColor: colors.bg, borderColor: colors.border },
-                ]}
-              >
-                <Ionicons name="arrow-back" size={17} color={colors.textPrimary} />
-              </TouchableOpacity>
+          </View>
+        </View>
 
-              <View
-                style={[
-                  styles.searchBox,
-                  { backgroundColor: colors.bg, borderColor: colors.brand },
-                ]}
-              >
-                <Ionicons name="search" size={15} color={colors.brand} />
-                <TextInput
-                  autoFocus
-                  value={search}
-                  onChangeText={setSearch}
-                  returnKeyType="search"
-                  onSubmitEditing={() => setSearchExpanded(false)}
-                  placeholder="Search client, company, PAN, job..."
-                  placeholderTextColor={colors.textMuted}
-                  style={[styles.searchInput, { color: colors.textPrimary }]}
-                />
-                {search.length > 0 && (
-                  <TouchableOpacity onPress={() => setSearch('')} hitSlop={8}>
-                    <Ionicons name="close-circle" size={16} color={colors.textMuted} />
-                  </TouchableOpacity>
-                )}
-              </View>
-            </View>
-          ) : undefined
-        }
-      />
-
-      {/* Top Toolbar: Multi-Filters */}
-      <View style={[styles.toolbar, { backgroundColor: colors.cardSolid, borderBottomColor: colors.border }]}>
         {/* Horizontal Filter Pills */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterPills}
-        >
-          {hasActiveFilter && (
+        <View style={styles.filterSection}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterPills}
+          >
+            {hasActiveFilter && (
+              <TouchableOpacity
+                onPress={resetAllFilters}
+                style={[styles.filterChip, { backgroundColor: colors.roseBg, borderColor: colors.roseBorder }]}
+              >
+                <Ionicons name="close" size={13} color={colors.rose} />
+                <Text style={[styles.filterChipText, { color: colors.rose }]}>Clear</Text>
+              </TouchableOpacity>
+            )}
+
             <TouchableOpacity
-              onPress={resetAllFilters}
-              style={[styles.filterChip, { backgroundColor: colors.roseBg, borderColor: colors.roseBorder }]}
+              onPress={() => setActivePicker('type')}
+              style={[
+                styles.filterChip,
+                styles.primaryTypePill,
+                {
+                  backgroundColor: isDark ? '#1E3A8A' : '#0F2952',
+                  borderColor: isDark ? '#3B82F6' : '#0F2952',
+                },
+              ]}
             >
-              <Ionicons name="close" size={13} color={colors.rose} />
-              <Text style={[styles.filterChipText, { color: colors.rose }]}>Clear</Text>
+              <Ionicons name="grid" size={13} color="#FFFFFF" />
+              <Text numberOfLines={1} style={[styles.filterChipText, { color: '#FFFFFF' }]}>
+                {activeTypeLabel}
+              </Text>
+              <Ionicons name="chevron-down" size={13} color="rgba(255,255,255,0.85)" />
             </TouchableOpacity>
-          )}
 
-          <TouchableOpacity
-            onPress={() => setActivePicker('type')}
-            style={[
-              styles.filterChip,
-              {
-                backgroundColor: jobTypeFilters.length > 0 ? colors.brandSoft : colors.bg,
-                borderColor: jobTypeFilters.length > 0 ? colors.brand : colors.border,
-              },
-            ]}
-          >
-            <Text
-              numberOfLines={1}
+            <TouchableOpacity
+              onPress={() => setActivePicker('client')}
               style={[
-                styles.filterChipText,
-                { color: jobTypeFilters.length > 0 ? colors.brandText : colors.textSecondary },
+                styles.filterChip,
+                {
+                  backgroundColor:
+                    clientFilters.length > 0
+                      ? colors.brandSoft
+                      : isDark
+                      ? colors.cardSolid
+                      : 'rgba(255, 255, 255, 0.92)',
+                  borderColor:
+                    clientFilters.length > 0
+                      ? colors.brand
+                      : isDark
+                      ? colors.border
+                      : '#CEE0F7',
+                },
               ]}
             >
-              {activeTypeLabel}
-            </Text>
-            <Ionicons name="chevron-down" size={13} color={colors.textMuted} />
-          </TouchableOpacity>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.filterChipText,
+                  { color: clientFilters.length > 0 ? colors.brandText : colors.textPrimary },
+                ]}
+              >
+                {activeClientLabel}
+              </Text>
+              <Ionicons name="chevron-down" size={13} color={colors.textSecondary} />
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            onPress={() => setActivePicker('client')}
-            style={[
-              styles.filterChip,
-              {
-                backgroundColor: clientFilters.length > 0 ? colors.brandSoft : colors.bg,
-                borderColor: clientFilters.length > 0 ? colors.brand : colors.border,
-              },
-            ]}
-          >
-            <Text
-              numberOfLines={1}
+            <TouchableOpacity
+              onPress={() => setActivePicker('employee')}
               style={[
-                styles.filterChipText,
-                { color: clientFilters.length > 0 ? colors.brandText : colors.textSecondary },
+                styles.filterChip,
+                {
+                  backgroundColor:
+                    employeeFilters.length > 0
+                      ? colors.brandSoft
+                      : isDark
+                      ? colors.cardSolid
+                      : 'rgba(255, 255, 255, 0.92)',
+                  borderColor:
+                    employeeFilters.length > 0
+                      ? colors.brand
+                      : isDark
+                      ? colors.border
+                      : '#CEE0F7',
+                },
               ]}
             >
-              {activeClientLabel}
-            </Text>
-            <Ionicons name="chevron-down" size={13} color={colors.textMuted} />
-          </TouchableOpacity>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.filterChipText,
+                  { color: employeeFilters.length > 0 ? colors.brandText : colors.textPrimary },
+                ]}
+              >
+                {activeEmpLabel}
+              </Text>
+              <Ionicons name="chevron-down" size={13} color={colors.textSecondary} />
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            onPress={() => setActivePicker('employee')}
-            style={[
-              styles.filterChip,
-              {
-                backgroundColor: employeeFilters.length > 0 ? colors.brandSoft : colors.bg,
-                borderColor: employeeFilters.length > 0 ? colors.brand : colors.border,
-              },
-            ]}
-          >
-            <Text
-              numberOfLines={1}
+            <TouchableOpacity
+              onPress={() => setActivePicker('status')}
               style={[
-                styles.filterChipText,
-                { color: employeeFilters.length > 0 ? colors.brandText : colors.textSecondary },
+                styles.filterChip,
+                {
+                  backgroundColor:
+                    statusFilters.length > 0
+                      ? colors.brandSoft
+                      : isDark
+                      ? colors.cardSolid
+                      : 'rgba(255, 255, 255, 0.92)',
+                  borderColor:
+                    statusFilters.length > 0
+                      ? colors.brand
+                      : isDark
+                      ? colors.border
+                      : '#CEE0F7',
+                },
               ]}
             >
-              {activeEmpLabel}
-            </Text>
-            <Ionicons name="chevron-down" size={13} color={colors.textMuted} />
-          </TouchableOpacity>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.filterChipText,
+                  { color: statusFilters.length > 0 ? colors.brandText : colors.textPrimary },
+                ]}
+              >
+                {activeStatusLabel}
+              </Text>
+              <Ionicons name="chevron-down" size={13} color={colors.textSecondary} />
+            </TouchableOpacity>
+          </ScrollView>
+        </View>
 
-          <TouchableOpacity
-            onPress={() => setActivePicker('status')}
-            style={[
-              styles.filterChip,
-              {
-                backgroundColor: statusFilters.length > 0 ? colors.brandSoft : colors.bg,
-                borderColor: statusFilters.length > 0 ? colors.brand : colors.border,
-              },
-            ]}
-          >
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.filterChipText,
-                { color: statusFilters.length > 0 ? colors.brandText : colors.textSecondary },
-              ]}
-            >
-              {activeStatusLabel}
-            </Text>
-            <Ionicons name="chevron-down" size={13} color={colors.textMuted} />
-          </TouchableOpacity>
-        </ScrollView>
-      </View>
-
-      {/* Main List */}
-      <ScreenBackground>
         {loading ? (
           <View style={styles.center}>
             <ActivityIndicator size="large" color={colors.brand} />
@@ -733,6 +718,81 @@ export const JobViewScreen: React.FC = () => {
             contentContainerStyle={styles.listContent}
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={() => loadJobs(true)} />
+            }
+            ListHeaderComponent={
+              <View
+                style={[
+                  styles.summaryBannerCard,
+                  {
+                    backgroundColor: isDark ? colors.cardSolid : 'rgba(255, 255, 255, 0.94)',
+                    borderColor: isDark ? colors.border : '#CEE0F7',
+                  },
+                ]}
+              >
+                <View style={styles.summaryGoldAccent} />
+                <TouchableOpacity
+                  activeOpacity={0.78}
+                  onPress={() => setActivePicker('client')}
+                  style={styles.summaryBannerMain}
+                >
+                  <View style={styles.summaryBriefcaseBox}>
+                    <Ionicons
+                      name="briefcase"
+                      size={26}
+                      color={isDark ? '#93C5FD' : '#0F2952'}
+                    />
+                  </View>
+                  <View style={styles.summaryTextCol}>
+                    <Text numberOfLines={1} style={[styles.summaryTitle, { color: colors.textPrimary }]}>
+                      {summaryCardTitle}
+                    </Text>
+                    <View style={styles.summarySubRow}>
+                      <Ionicons name="person" size={11.5} color={colors.textMuted} />
+                      <Text numberOfLines={1} style={[styles.summarySubText, { color: colors.textSecondary }]}>
+                        {filteredJobs.length} {filteredJobs.length === 1 ? 'Job' : 'Jobs'} · Live Tracker
+                      </Text>
+                    </View>
+                  </View>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={() =>
+                    setStatusFilters(isFilteringUnassigned ? [] : ['Unassigned'])
+                  }
+                  style={[
+                    styles.summaryStatusPill,
+                    {
+                      backgroundColor: isFilteringUnassigned ? colors.brandSoft : colors.slateBg,
+                      borderColor: isFilteringUnassigned ? colors.brandBorder : colors.border,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.summaryStatusDot,
+                      {
+                        backgroundColor:
+                          isFilteringUnassigned
+                            ? colors.brand
+                            : unassignedJobsCount > 0
+                            ? colors.textMuted
+                            : colors.emerald,
+                      },
+                    ]}
+                  />
+                  <Text
+                    style={[
+                      styles.summaryStatusText,
+                      {
+                        color: isFilteringUnassigned ? colors.brandText : colors.textSecondary,
+                      },
+                    ]}
+                  >
+                    {unassignedJobsCount > 0 ? `${unassignedJobsCount} Unassigned` : 'All Assigned'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
             }
             ListEmptyComponent={
               <View style={[styles.emptyBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -753,12 +813,15 @@ export const JobViewScreen: React.FC = () => {
             activeOpacity={0.85}
             onPress={() => setAddJobOpen(true)}
             accessibilityLabel="Add New Job"
-            style={[styles.fabBtn, { backgroundColor: colors.brand }]}
+            style={[
+              styles.fabBtn,
+              { backgroundColor: isDark ? '#1E3A8A' : '#0F2952' },
+            ]}
           >
             <Ionicons name="add" size={28} color="#FFFFFF" />
           </TouchableOpacity>
         )}
-      </ScreenBackground>
+      </View>
 
       <FilterPickerModal
         visible={Boolean(activePicker)}
@@ -783,60 +846,277 @@ export const JobViewScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  toolbar: {
-    borderBottomWidth: 1,
-    paddingTop: 9,
-    paddingBottom: 9,
+  flex: { flex: 1 },
+  heroHeaderWrap: {
+    overflow: 'hidden',
   },
-  headerSearchPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    width: 152,
-    height: 36,
-    borderWidth: 1,
-    borderRadius: 11,
-    paddingHorizontal: 10,
-  },
-  headerSearchText: { flex: 1, fontSize: 12.5, fontWeight: '500' },
-  expandedSearchRow: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
+  heroHeaderContent: {
+    paddingHorizontal: 14,
+    paddingBottom: 21,
     gap: 8,
   },
-  backSearchBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 11,
-    borderWidth: 1,
+  headerFadeOverlay: {
+    height: 28,
+  },
+  headerFadeStep: {
+    flex: 1,
+  },
+  heroTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  heroBrandLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+    minWidth: 0,
+  },
+  caMonogramCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: '#D4AF37',
+    overflow: 'hidden',
   },
-  searchBox: {
+  caMonogramImage: {
+    width: 38,
+    height: 38,
+  },
+  heroTitleWrap: {
     flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  heroTitle: {
+    fontSize: 19,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    letterSpacing: -0.3,
+  },
+  heroSubtitle: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: 'rgba(226, 232, 240, 0.88)',
+  },
+  heroTaglineRow: {
+    paddingLeft: 4,
+  },
+  heroTaglineText: {
+    fontSize: 11,
+    fontStyle: 'italic',
+    fontWeight: '500',
+    color: 'rgba(226, 232, 240, 0.82)',
+    letterSpacing: 0.4,
+  },
+  fullSearchSection: {
+    paddingHorizontal: 14,
+    paddingTop: 6,
+    paddingBottom: 2,
+  },
+  fullSearchWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    height: 36,
+    gap: 9,
     borderWidth: 1,
-    borderRadius: 11,
-    paddingHorizontal: 10,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 9.5,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 5,
+    elevation: 1,
   },
-  searchInput: { flex: 1, fontSize: 13, padding: 0 },
-  filterPills: { paddingHorizontal: 14, gap: 8 },
+  fullSearchInput: {
+    flex: 1,
+    fontSize: 13.5,
+    paddingVertical: 0,
+  },
+  filterSection: {
+    paddingTop: 8,
+    paddingBottom: 6,
+  },
+  filterPills: {
+    paddingHorizontal: 14,
+    gap: 8,
+  },
   filterChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 6.5,
+    paddingHorizontal: 12,
+    paddingVertical: 7.5,
     borderRadius: 999,
     borderWidth: 1,
     maxWidth: 165,
   },
-  filterChipText: { fontSize: 12, fontWeight: '600' },
-  listContent: { padding: 14, gap: 11, paddingBottom: 96 },
+  primaryTypePill: {
+    shadowColor: '#0F2952',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.15,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  filterChipText: { fontSize: 12, fontWeight: '700' },
+  listContent: {
+    paddingHorizontal: 14,
+    paddingTop: 6,
+    paddingBottom: 92,
+  },
+  summaryBannerCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 18,
+    borderWidth: 1,
+    marginBottom: 8,
+    overflow: 'hidden',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  summaryGoldAccent: {
+    width: 4,
+    alignSelf: 'stretch',
+    backgroundColor: '#D4AF37',
+  },
+  summaryBannerMain: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 13,
+  },
+  summaryBriefcaseBox: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  summaryTextCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  summaryTitle: {
+    fontSize: 15.5,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+  },
+  summarySubRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  summarySubText: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  summaryStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginRight: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  summaryStatusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  summaryStatusText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  jobRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 13,
+    paddingHorizontal: 4,
+    gap: 11,
+  },
+  avatarCircle: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rowBody: {
+    flex: 1,
+    minWidth: 0,
+  },
+  rowMainSplit: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  rowLeftCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4,
+  },
+  companyName: {
+    fontSize: 15.5,
+    fontWeight: '700',
+    letterSpacing: -0.25,
+  },
+  jobCodeLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexWrap: 'wrap',
+  },
+  jobCodeText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  rowRightCol: {
+    alignItems: 'flex-end',
+    gap: 6,
+    flexShrink: 0,
+  },
+  rowActionsLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  actionPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  actionPillText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  deleteCircleBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   fabBtn: {
     position: 'absolute',
     right: 18,
@@ -846,198 +1126,11 @@ const styles = StyleSheet.create({
     borderRadius: 28,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#1E3A8A',
+    shadowColor: '#0F2952',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.28,
+    shadowOpacity: 0.3,
     shadowRadius: 8,
     elevation: 6,
-  },
-  jobCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 18,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 13,
-    gap: 10,
-  },
-  avatarBadge: {
-    width: 44,
-    height: 44,
-    borderRadius: 13,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cardBody: {
-    flex: 1,
-    gap: 6,
-    minWidth: 0,
-  },
-  cardTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  companyName: {
-    flex: 1,
-    minWidth: 0,
-    fontSize: 15.5,
-    fontWeight: '700',
-    letterSpacing: -0.25,
-  },
-  statusWrap: {
-    flexShrink: 0,
-  },
-  clientSubRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: -2,
-  },
-  clientSub: {
-    flex: 1,
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  cardBottomRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 6,
-  },
-  cardBottomLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    flex: 1,
-    minWidth: 0,
-  },
-  cardRightActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    flexShrink: 0,
-  },
-  quickAssignBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 6.5,
-    paddingVertical: 3,
-    borderRadius: 7,
-    borderWidth: 1,
-  },
-  quickAssignText: {
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  teamSummaryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  teamLeftWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flex: 1,
-    minWidth: 0,
-  },
-  miniAvatarStack: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  miniAvatar: {
-    width: 22,
-    height: 22,
-    borderRadius: 999,
-    borderWidth: 1.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  miniAvatarText: {
-    fontSize: 9.5,
-    fontWeight: '800',
-  },
-  teamStatusList: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 6,
-    flex: 1,
-  },
-  teamStatusItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  teamDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 999,
-  },
-  teamStatusText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  unassignedText: {
-    fontSize: 11.5,
-    fontWeight: '600',
-  },
-  transferCountChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 7,
-    paddingVertical: 2.5,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  transferCountText: {
-    fontSize: 10.5,
-    fontWeight: '800',
-  },
-  deleteBtn: {
-    width: 24,
-    height: 24,
-    borderRadius: 7,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  panChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3.5,
-    paddingHorizontal: 6,
-    paddingVertical: 2.5,
-    borderRadius: 7,
-    borderWidth: 1,
-    maxWidth: '100%',
-    flexShrink: 1,
-  },
-  panLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-  },
-  panValue: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.1,
-    fontVariant: ['tabular-nums'],
-    flexShrink: 1,
-  },
-  arrowBox: {
-    width: 24,
-    height: 24,
-    borderRadius: 999,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 },
   centerText: { fontSize: 13 },
@@ -1047,7 +1140,7 @@ const styles = StyleSheet.create({
     padding: 32,
     alignItems: 'center',
     gap: 8,
-    marginTop: 20,
+    marginTop: 12,
   },
   emptyTitle: { fontSize: 15, fontWeight: '700' },
 });

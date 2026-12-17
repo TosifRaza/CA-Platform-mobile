@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { BottomTabBar, createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
@@ -164,15 +164,31 @@ export const AppNavigator: React.FC = () => {
         <StatusBar style={isDark ? 'light' : 'dark'} />
         <Tab.Navigator
           initialRouteName={initialRoute}
+          tabBar={(props) => (
+            <View style={{ backgroundColor: colors.cardSolid }}>
+              <BottomTabBar {...props} />
+              <View
+                style={[
+                  styles.brandFooterBar,
+                  {
+                    backgroundColor: isDark ? '#0B1730' : '#0E244D',
+                    paddingBottom: Math.max(insets.bottom, 6),
+                  },
+                ]}
+              >
+                <Text style={styles.brandFooterText}>Build Trust. Ensure Compliance.</Text>
+              </View>
+            </View>
+          )}
           screenOptions={({ route }) => ({
             headerShown: false,
-            tabBarActiveTintColor: colors.brand,
+            tabBarActiveTintColor: isDark ? '#60A5FA' : '#0F2952',
             tabBarInactiveTintColor: colors.textMuted,
             tabBarStyle: {
               backgroundColor: colors.cardSolid,
               borderTopColor: colors.border,
-              height: 62 + insets.bottom,
-              paddingBottom: Math.max(insets.bottom, 8),
+              height: 58,
+              paddingBottom: 6,
               paddingTop: 6,
             },
             tabBarLabelStyle: {
@@ -283,5 +299,20 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  brandFooterBar: {
+    borderTopWidth: 1.5,
+    borderTopColor: '#D4AF37',
+    paddingTop: 5,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  brandFooterText: {
+    color: 'rgba(226, 232, 240, 0.88)',
+    fontSize: 11,
+    fontStyle: 'italic',
+    fontWeight: '600',
+    letterSpacing: 0.3,
   },
 });
