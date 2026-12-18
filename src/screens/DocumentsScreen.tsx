@@ -1431,7 +1431,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 14,
     paddingTop: 18,
-    paddingBottom: 24,
+    paddingBottom: 42,
     gap: 10,
   },
   headerLightScrim: {
@@ -1440,7 +1440,7 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: 'rgba(234, 241, 253, 0.22)',
+    backgroundColor: 'rgba(234, 241, 253, 0.14)',
   },
   docsHeaderLeft: {
     flexDirection: 'row',
@@ -1494,7 +1494,7 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   headerFadeOverlay: {
-    height: 24,
+    height: 28,
   },
   headerFadeStep: {
     flex: 1,
