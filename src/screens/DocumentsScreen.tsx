@@ -4,6 +4,8 @@ import {
   Alert,
   Animated,
   FlatList,
+  Image,
+  ImageBackground,
   NativeScrollEvent,
   NativeSyntheticEvent,
   RefreshControl,
@@ -13,6 +15,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -29,10 +32,8 @@ import {
   formatDate,
   formatFileSize,
 } from '../utils/fileHelper';
-import { AppHeader } from '../components/common/AppHeader';
+import { getToneColors } from '../utils/jobStatusHelper';
 import { FilterPickerModal, PickerOption } from '../components/common/FilterPickerModal';
-import { ScreenBackground } from '../components/common/ScreenBackground';
-import { StatusBadge } from '../components/common/StatusBadge';
 import { AddDocumentsModal } from '../components/documents/AddDocumentsModal';
 import {
   DocTypeModal,
@@ -47,6 +48,9 @@ import { WhatsAppImportModal } from '../components/documents/WhatsAppImportModal
 type WorkflowStage = 'All' | 'available' | 'not_available' | 'ready_to_request' | 'requested';
 
 const PAGE_SIZE = 20;
+const CA_EMBLEM = require('../../assets/ca-emblem.png');
+const DOCS_HEADER_BG = require('../../assets/ca-docs-header-bg.jpg');
+const DOCS_BODY_BG = require('../../assets/ca-docs-bg.jpg');
 
 const normalizeDocName = (val?: string | null) => (val || '').trim().toLowerCase();
 
@@ -76,7 +80,7 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
   onClearSharedAssets,
 }) => {
   const { user } = useAuth();
-  const { colors } = useTheme();
+  const { isDark, colors } = useTheme();
   const isAdmin = isAdminRole(user?.role);
 
   const [activeTab, setActiveTab] = useState<'vault' | 'types'>('vault');
@@ -539,7 +543,7 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
 
   const renderDocCard = ({ item: doc }: { item: ClientDocumentRecord }) => {
     const stage = getWorkflowState(doc);
-    const stageBadge =
+    const stageMeta =
       stage === 'available'
         ? { label: 'Available', tone: 'emerald' as const }
         : doc.isVirtualMissing
@@ -549,9 +553,15 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
         : stage === 'ready_to_request'
         ? { label: 'Ready to Email', tone: 'rose' as const }
         : { label: 'Pending Check', tone: 'amber' as const };
+    const statusColors = getToneColors(stageMeta.tone, colors);
+
+    const cardSurface = isDark ? colors.cardSolid : 'rgba(255, 255, 255, 0.92)';
+    const cardBorder = isDark ? colors.border : '#CEE0F7';
+    const neutralActionBg = isDark ? colors.bg : '#F8FAFC';
+    const neutralActionBorder = isDark ? colors.border : '#D5E2F6';
 
     return (
-      <View style={[styles.docCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      <View style={[styles.docCard, { backgroundColor: cardSurface, borderColor: cardBorder }]}>
         <View style={styles.docTop}>
           <View
             style={[
@@ -559,22 +569,30 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
               {
                 backgroundColor:
                   stage === 'available'
-                    ? colors.emeraldBg
+                    ? isDark
+                      ? colors.emeraldBg
+                      : '#ECFDF5'
                     : stage === 'requested'
-                    ? colors.indigoBg
-                    : colors.amberBg,
+                    ? isDark
+                      ? colors.indigoBg
+                      : '#EEF2FF'
+                    : isDark
+                    ? colors.brandSoft
+                    : '#EFF6FF',
               },
             ]}
           >
             <Ionicons
-              name="document-text"
+              name="document-text-outline"
               size={18}
               color={
                 stage === 'available'
                   ? colors.emerald
                   : stage === 'requested'
                   ? colors.indigo
-                  : colors.amber
+                  : isDark
+                  ? colors.brandText
+                  : '#1E3A8A'
               }
             />
           </View>
@@ -593,7 +611,12 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
               </Text>
             )}
           </View>
-          <StatusBadge label={stageBadge.label} tone={stageBadge.tone} compact />
+          <View style={styles.statusInline}>
+            <View style={[styles.statusDot, { backgroundColor: statusColors.dot }]} />
+            <Text numberOfLines={1} style={[styles.statusText, { color: colors.textSecondary }]}>
+              {stageMeta.label}
+            </Text>
+          </View>
         </View>
 
         <View style={styles.docSubRow}>
@@ -605,10 +628,10 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
                   setPage(1);
                 }
               }}
-              style={[styles.clientTag, { backgroundColor: colors.bg, borderColor: colors.border }]}
+              style={[styles.clientTag, { backgroundColor: neutralActionBg, borderColor: neutralActionBorder }]}
             >
-              <Ionicons name="business-outline" size={12} color={colors.brand} />
-              <Text numberOfLines={1} style={[styles.clientTagText, { color: colors.brandText }]}>
+              <Ionicons name="business-outline" size={12} color={colors.textSecondary} />
+              <Text numberOfLines={1} style={[styles.clientTagText, { color: colors.textPrimary }]}>
                 {getClientDisplayName(doc.clientId)}
               </Text>
             </TouchableOpacity>
@@ -619,32 +642,32 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
           </Text>
         </View>
 
-        <View style={[styles.docActionBar, { borderTopColor: colors.border }]}>
+        <View style={[styles.docActionBar, { borderTopColor: neutralActionBorder }]}>
           {stage === 'available' && (
             <>
               <TouchableOpacity
                 onPress={() => handleOpenOrShare(doc, 'preview')}
                 disabled={openingId === doc._id}
-                style={[styles.pillBtn, { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder }]}
+                style={[styles.pillBtn, { backgroundColor: neutralActionBg, borderColor: neutralActionBorder }]}
               >
-                <Ionicons name="eye-outline" size={14} color={colors.brand} />
-                <Text style={[styles.pillBtnText, { color: colors.brandText }]}>Open</Text>
+                <Ionicons name="eye-outline" size={14} color={isDark ? '#93C5FD' : '#0F2952'} />
+                <Text style={[styles.pillBtnText, { color: isDark ? '#93C5FD' : '#0F2952' }]}>Open</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
                 onPress={() => handleOpenOrShare(doc, 'share')}
                 disabled={openingId === doc._id}
-                style={[styles.pillBtn, { backgroundColor: colors.emeraldBg, borderColor: colors.emeraldBorder }]}
+                style={[styles.pillBtn, { backgroundColor: neutralActionBg, borderColor: neutralActionBorder }]}
               >
-                <Ionicons name="share-outline" size={14} color={colors.emerald} />
-                <Text style={[styles.pillBtnText, { color: colors.emerald }]}>Share</Text>
+                <Ionicons name="share-outline" size={14} color={colors.textSecondary} />
+                <Text style={[styles.pillBtnText, { color: colors.textPrimary }]}>Share</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
                 onPress={() => setUploadDoc(doc)}
-                style={[styles.iconAction, { backgroundColor: colors.bg, borderColor: colors.border }]}
+                style={[styles.iconAction, { backgroundColor: neutralActionBg, borderColor: neutralActionBorder }]}
               >
-                <Ionicons name="cloud-upload-outline" size={15} color={colors.brand} />
+                <Ionicons name="cloud-upload-outline" size={15} color={colors.textSecondary} />
               </TouchableOpacity>
             </>
           )}
@@ -653,17 +676,17 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
             <>
               <TouchableOpacity
                 onPress={() => handleCheckInternally(doc)}
-                style={[styles.pillBtn, { backgroundColor: colors.indigoBg, borderColor: colors.indigoBorder }]}
+                style={[styles.pillBtn, { backgroundColor: neutralActionBg, borderColor: neutralActionBorder }]}
               >
-                <Ionicons name="checkmark-done-outline" size={14} color={colors.indigo} />
-                <Text style={[styles.pillBtnText, { color: colors.indigo }]}>Verify</Text>
+                <Ionicons name="checkmark-done-outline" size={14} color={colors.textSecondary} />
+                <Text style={[styles.pillBtnText, { color: colors.textPrimary }]}>Verify</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => setUploadDoc(doc)}
-                style={[styles.pillBtn, { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder }]}
+                style={[styles.pillBtn, { backgroundColor: isDark ? colors.brand : '#0F2952', borderColor: isDark ? colors.brand : '#0F2952' }]}
               >
-                <Ionicons name="cloud-upload-outline" size={14} color={colors.brand} />
-                <Text style={[styles.pillBtnText, { color: colors.brandText }]}>Upload</Text>
+                <Ionicons name="cloud-upload-outline" size={14} color="#FFFFFF" />
+                <Text style={[styles.pillBtnText, { color: '#FFFFFF' }]}>Upload</Text>
               </TouchableOpacity>
             </>
           )}
@@ -672,7 +695,7 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
             <>
               <TouchableOpacity
                 onPress={() => setUploadDoc(doc)}
-                style={[styles.pillBtn, { backgroundColor: colors.brand, borderColor: colors.brand }]}
+                style={[styles.pillBtn, { backgroundColor: isDark ? colors.brand : '#0F2952', borderColor: isDark ? colors.brand : '#0F2952' }]}
               >
                 <Ionicons name="cloud-upload-outline" size={14} color="#FFFFFF" />
                 <Text style={[styles.pillBtnText, { color: '#FFFFFF' }]}>Upload</Text>
@@ -683,10 +706,10 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
                   setWpPresetDocName(getDocDisplayName(doc));
                   setWpImportOpen(true);
                 }}
-                style={[styles.pillBtn, { backgroundColor: colors.whatsappBg, borderColor: colors.whatsappBorder }]}
+                style={[styles.pillBtn, { backgroundColor: neutralActionBg, borderColor: neutralActionBorder }]}
               >
                 <Ionicons name="logo-whatsapp" size={14} color={colors.whatsappDark} />
-                <Text style={[styles.pillBtnText, { color: colors.whatsappDark }]}>Import WP</Text>
+                <Text style={[styles.pillBtnText, { color: colors.textPrimary }]}>Import WP</Text>
               </TouchableOpacity>
             </>
           )}
@@ -695,17 +718,17 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
             <>
               <TouchableOpacity
                 onPress={() => setEmailDoc(doc)}
-                style={[styles.pillBtn, { backgroundColor: colors.brand, borderColor: colors.brand }]}
+                style={[styles.pillBtn, { backgroundColor: isDark ? colors.brand : '#0F2952', borderColor: isDark ? colors.brand : '#0F2952' }]}
               >
                 <Ionicons name="mail-outline" size={14} color="#FFFFFF" />
                 <Text style={[styles.pillBtnText, { color: '#FFFFFF' }]}>Email</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => setUploadDoc(doc)}
-                style={[styles.pillBtn, { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder }]}
+                style={[styles.pillBtn, { backgroundColor: neutralActionBg, borderColor: neutralActionBorder }]}
               >
-                <Ionicons name="cloud-upload-outline" size={14} color={colors.brand} />
-                <Text style={[styles.pillBtnText, { color: colors.brandText }]}>Upload</Text>
+                <Ionicons name="cloud-upload-outline" size={14} color={colors.textSecondary} />
+                <Text style={[styles.pillBtnText, { color: colors.textPrimary }]}>Upload</Text>
               </TouchableOpacity>
             </>
           )}
@@ -714,35 +737,37 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
             <>
               <TouchableOpacity
                 onPress={() => setUploadDoc(doc)}
-                style={[styles.pillBtn, { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder }]}
+                style={[styles.pillBtn, { backgroundColor: isDark ? colors.brand : '#0F2952', borderColor: isDark ? colors.brand : '#0F2952' }]}
               >
-                <Ionicons name="cloud-upload-outline" size={14} color={colors.brand} />
-                <Text style={[styles.pillBtnText, { color: colors.brandText }]}>Upload</Text>
+                <Ionicons name="cloud-upload-outline" size={14} color="#FFFFFF" />
+                <Text style={[styles.pillBtnText, { color: '#FFFFFF' }]}>Upload</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => setEmailDoc(doc)}
-                style={[styles.iconAction, { backgroundColor: colors.indigoBg, borderColor: colors.indigoBorder }]}
+                style={[styles.iconAction, { backgroundColor: neutralActionBg, borderColor: neutralActionBorder }]}
               >
-                <Ionicons name="mail-outline" size={15} color={colors.indigo} />
+                <Ionicons name="mail-outline" size={15} color={colors.textSecondary} />
               </TouchableOpacity>
             </>
           )}
 
           {!doc.isVirtualMissing && (
-            <>
+            <View style={styles.docRightIcons}>
               <TouchableOpacity
+                hitSlop={6}
                 onPress={() => setEditDoc(doc)}
-                style={[styles.iconAction, { backgroundColor: colors.bg, borderColor: colors.border }]}
+                style={styles.mutedIconBtn}
               >
-                <Ionicons name="create-outline" size={15} color={colors.textSecondary} />
+                <Ionicons name="create-outline" size={16} color={colors.textMuted} />
               </TouchableOpacity>
               <TouchableOpacity
+                hitSlop={6}
                 onPress={() => handleDeleteDoc(doc)}
-                style={[styles.iconAction, { backgroundColor: colors.roseBg, borderColor: colors.roseBorder }]}
+                style={styles.mutedIconBtn}
               >
-                <Ionicons name="trash-outline" size={15} color={colors.rose} />
+                <Ionicons name="trash-outline" size={16} color={colors.textMuted} />
               </TouchableOpacity>
-            </>
+            </View>
           )}
         </View>
       </View>
@@ -750,10 +775,21 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
   };
 
   const renderSegmentedTabs = () => (
-    <View style={[styles.tabSwitcher, { backgroundColor: colors.bg, borderColor: colors.border }]}>
+    <View
+      style={[
+        styles.tabSwitcher,
+        {
+          backgroundColor: isDark ? colors.cardSolid : 'rgba(255, 255, 255, 0.92)',
+          borderColor: isDark ? colors.border : '#CEE0F7',
+        },
+      ]}
+    >
       <TouchableOpacity
         onPress={() => setActiveTab('vault')}
-        style={[styles.subTab, activeTab === 'vault' && { backgroundColor: colors.brand }]}
+        style={[
+          styles.subTab,
+          activeTab === 'vault' && { backgroundColor: isDark ? colors.brand : '#0F2952' },
+        ]}
       >
         <Ionicons
           name="folder-outline"
@@ -771,7 +807,10 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
       </TouchableOpacity>
       <TouchableOpacity
         onPress={() => setActiveTab('types')}
-        style={[styles.subTab, activeTab === 'types' && { backgroundColor: colors.brand }]}
+        style={[
+          styles.subTab,
+          activeTab === 'types' && { backgroundColor: isDark ? colors.brand : '#0F2952' },
+        ]}
       >
         <Ionicons
           name="layers-outline"
@@ -791,51 +830,124 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
   );
 
   return (
-    <View style={[styles.screen, { backgroundColor: colors.bg }]}>
-      <AppHeader
-        title="Documents"
-        subtitle={headerSubtitle}
-        icon="folder-open"
-        rightContent={
-          activeTab === 'vault' ? (
-            <>
-              <TouchableOpacity
-                onPress={() => setAddDocsOpen(true)}
-                accessibilityLabel="Upload Documents"
-                style={[styles.headerCtaBtn, { backgroundColor: colors.brand }]}
-              >
-                <Ionicons name="cloud-upload-outline" size={14} color="#FFFFFF" />
-                <Text style={styles.headerCtaText}>Upload</Text>
-              </TouchableOpacity>
+    <View style={[styles.screen, { backgroundColor: isDark ? colors.bg : '#EAF1FD' }]}>
+      {/* CA ProFlow Documents Banner Header */}
+      <View style={[styles.docsHeaderWrap, { backgroundColor: isDark ? colors.cardSolid : '#EAF1FD' }]}>
+        <ImageBackground
+          source={DOCS_HEADER_BG}
+          resizeMode="cover"
+          imageStyle={{ opacity: isDark ? 0.14 : 1 }}
+        >
+          <SafeAreaView edges={['top']}>
+            <View style={styles.docsHeaderRow}>
+              <View style={styles.docsHeaderLeft}>
+                <View style={styles.caBadgeCircle}>
+                  <Image source={CA_EMBLEM} style={styles.caBadgeImage} resizeMode="contain" />
+                </View>
+                <View
+                  style={[
+                    styles.headerBrandDivider,
+                    { backgroundColor: isDark ? colors.border : '#CBD5E1' },
+                  ]}
+                />
+                <View style={styles.docsHeaderTitles}>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.docsHeaderTitle,
+                      { color: isDark ? colors.textPrimary : '#0F2952' },
+                    ]}
+                  >
+                    Documents
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.docsHeaderSub,
+                      { color: isDark ? colors.textSecondary : '#475569' },
+                    ]}
+                  >
+                    {headerSubtitle}
+                  </Text>
+                </View>
+              </View>
 
-              <TouchableOpacity
-                onPress={() => {
-                  setWpInitialClientId(selectedClientId);
-                  setWpPresetDocName('');
-                  setWpImportOpen(true);
-                }}
-                accessibilityLabel="Import from WP"
-                style={[styles.headerCtaBtn, { backgroundColor: colors.whatsappDark }]}
-              >
-                <Ionicons name="logo-whatsapp" size={14} color="#FFFFFF" />
-                <Text style={styles.headerCtaText}>WP</Text>
-              </TouchableOpacity>
-            </>
-          ) : undefined
-        }
-      />
+              {activeTab === 'vault' && (
+                <View style={styles.docsHeaderActions}>
+                  <TouchableOpacity
+                    activeOpacity={0.85}
+                    onPress={() => setAddDocsOpen(true)}
+                    accessibilityLabel="Upload Documents"
+                    style={[
+                      styles.headerCtaBtn,
+                      { backgroundColor: isDark ? colors.brand : '#1D4ED8' },
+                    ]}
+                  >
+                    <Ionicons name="cloud-upload-outline" size={14} color="#FFFFFF" />
+                    <Text style={styles.headerCtaText}>Upload</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    activeOpacity={0.85}
+                    onPress={() => {
+                      setWpInitialClientId(selectedClientId);
+                      setWpPresetDocName('');
+                      setWpImportOpen(true);
+                    }}
+                    accessibilityLabel="Import from WP"
+                    style={[styles.headerCtaBtn, { backgroundColor: colors.whatsappDark }]}
+                  >
+                    <Ionicons name="logo-whatsapp" size={14} color="#FFFFFF" />
+                    <Text style={styles.headerCtaText}>WP</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </View>
+          </SafeAreaView>
+
+          {!isDark && (
+            <View pointerEvents="none" style={styles.headerFadeOverlay}>
+              <View style={[styles.headerFadeStep, { backgroundColor: 'rgba(234, 241, 253, 0.14)' }]} />
+              <View style={[styles.headerFadeStep, { backgroundColor: 'rgba(234, 241, 253, 0.44)' }]} />
+              <View style={[styles.headerFadeStep, { backgroundColor: 'rgba(234, 241, 253, 0.78)' }]} />
+              <View style={[styles.headerFadeStep, { backgroundColor: '#EAF1FD' }]} />
+            </View>
+          )}
+        </ImageBackground>
+      </View>
 
       {activeTab === 'types' ? (
-        <View style={styles.bodyClip}>
+        <ImageBackground
+          source={DOCS_BODY_BG}
+          resizeMode="cover"
+          style={styles.bodyClip}
+          imageStyle={{ opacity: isDark ? 0.08 : 0.94 }}
+        >
+          {!isDark && <View pointerEvents="none" style={styles.docsBodyWash} />}
           {/* Segmented Sub-tabs (Admin) */}
           {isAdmin && (
-            <View style={[styles.topBar, { backgroundColor: colors.cardSolid, borderBottomColor: colors.border }]}>
+            <View
+              style={[
+                styles.topBar,
+                {
+                  backgroundColor: isDark ? 'rgba(22, 32, 51, 0.92)' : 'rgba(234, 241, 253, 0.85)',
+                  borderBottomColor: isDark ? colors.border : 'rgba(206, 224, 247, 0.9)',
+                },
+              ]}
+            >
               {renderSegmentedTabs()}
             </View>
           )}
 
-          <ScreenBackground>
-            <View style={[styles.typeToolbar, { backgroundColor: colors.cardSolid, borderBottomColor: colors.border }]}>
+          <View
+            style={[
+              styles.typeToolbar,
+              {
+                backgroundColor: isDark ? 'rgba(22, 32, 51, 0.9)' : 'rgba(255, 255, 255, 0.86)',
+                borderBottomColor: isDark ? colors.border : '#CEE0F7',
+              },
+            ]}
+          >
             <Text style={[styles.typeToolbarTitle, { color: colors.textSecondary }]}>
               Configured Document Types ({docTypes.length})
             </Text>
@@ -844,7 +956,7 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
                 setEditingType(null);
                 setTypeModalOpen(true);
               }}
-              style={[styles.addTypeBtn, { backgroundColor: colors.brand }]}
+              style={[styles.addTypeBtn, { backgroundColor: isDark ? colors.brand : '#0F2952' }]}
             >
               <Ionicons name="add" size={18} color="#FFFFFF" />
               <Text style={styles.addTypeBtnText}>Add Type</Text>
@@ -861,9 +973,26 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
               keyExtractor={(item) => item._id}
               contentContainerStyle={styles.listContent}
               renderItem={({ item }) => (
-                <View style={[styles.typeCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                  <View style={[styles.docIcon, { backgroundColor: colors.brandSoft }]}>
-                    <Ionicons name="document-text-outline" size={17} color={colors.brand} />
+                <View
+                  style={[
+                    styles.typeCard,
+                    {
+                      backgroundColor: isDark ? colors.cardSolid : 'rgba(255, 255, 255, 0.92)',
+                      borderColor: isDark ? colors.border : '#CEE0F7',
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.docIcon,
+                      { backgroundColor: isDark ? colors.brandSoft : '#EFF6FF' },
+                    ]}
+                  >
+                    <Ionicons
+                      name="document-text-outline"
+                      size={17}
+                      color={isDark ? colors.brandText : '#1E3A8A'}
+                    />
                   </View>
                   <View style={styles.flex}>
                     <Text style={[styles.docTitle, { color: colors.textPrimary }]}>{item.name}</Text>
@@ -874,28 +1003,35 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
                     )}
                   </View>
                   <TouchableOpacity
+                    hitSlop={6}
                     onPress={() => {
                       setEditingType(item);
                       setTypeModalOpen(true);
                     }}
-                    style={[styles.iconAction, { backgroundColor: colors.bg, borderColor: colors.border }]}
+                    style={styles.mutedIconBtn}
                   >
-                    <Ionicons name="create-outline" size={15} color={colors.textSecondary} />
+                    <Ionicons name="create-outline" size={16} color={colors.textMuted} />
                   </TouchableOpacity>
                   <TouchableOpacity
+                    hitSlop={6}
                     onPress={() => handleDeleteDocType(item)}
-                    style={[styles.iconAction, { backgroundColor: colors.roseBg, borderColor: colors.roseBorder }]}
+                    style={styles.mutedIconBtn}
                   >
-                    <Ionicons name="trash-outline" size={15} color={colors.rose} />
+                    <Ionicons name="trash-outline" size={16} color={colors.textMuted} />
                   </TouchableOpacity>
                 </View>
               )}
             />
           )}
-          </ScreenBackground>
-        </View>
+        </ImageBackground>
       ) : (
-        <ScreenBackground style={styles.bodyClip}>
+        <ImageBackground
+          source={DOCS_BODY_BG}
+          resizeMode="cover"
+          style={styles.bodyClip}
+          imageStyle={{ opacity: isDark ? 0.08 : 0.94 }}
+        >
+          {!isDark && <View pointerEvents="none" style={styles.docsBodyWash} />}
           {/* Smooth 60fps UI-Thread Collapsing Header */}
           <View
             style={styles.overlayHeader}
@@ -907,7 +1043,7 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
               }
             }}
           >
-            {/* Segmented Sub-tabs (Image 3 part — slides away first) */}
+            {/* Segmented Sub-tabs (Admin) */}
             {isAdmin && (
               <Animated.View
                 onLayout={(e) => {
@@ -919,8 +1055,8 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
                 style={[
                   styles.topBar,
                   {
-                    backgroundColor: colors.cardSolid,
-                    borderBottomColor: colors.border,
+                    backgroundColor: isDark ? 'rgba(22, 32, 51, 0.94)' : 'rgba(234, 241, 253, 0.88)',
+                    borderBottomColor: isDark ? colors.border : 'rgba(206, 224, 247, 0.9)',
                     zIndex: 1,
                     opacity: headerMotion.topBarOpacity,
                     transform: [{ translateY: headerMotion.topBarTranslateY }],
@@ -936,8 +1072,8 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
               style={[
                 styles.lowerPinnedWrap,
                 {
-                  backgroundColor: colors.cardSolid,
-                  borderBottomColor: colors.border,
+                  backgroundColor: isDark ? 'rgba(22, 32, 51, 0.94)' : 'rgba(234, 241, 253, 0.88)',
+                  borderBottomColor: isDark ? colors.border : 'rgba(206, 224, 247, 0.9)',
                   zIndex: 3,
                   transform: [{ translateY: headerMotion.pinnedTranslateY }],
                 },
@@ -946,9 +1082,15 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
               <View style={styles.folderRow}>
                 <TouchableOpacity
                   onPress={() => setClientPickerOpen(true)}
-                  style={[styles.folderBtn, { backgroundColor: colors.bg, borderColor: colors.border }]}
+                  style={[
+                    styles.folderBtn,
+                    {
+                      backgroundColor: isDark ? colors.cardSolid : 'rgba(255, 255, 255, 0.94)',
+                      borderColor: isDark ? colors.border : '#CEE0F7',
+                    },
+                  ]}
                 >
-                  <Ionicons name="folder-open" size={16} color={colors.brand} />
+                  <Ionicons name="folder-open" size={16} color={isDark ? colors.brandText : '#1E3A8A'} />
                   <Text numberOfLines={1} style={[styles.folderBtnText, { color: colors.textPrimary }]}>
                     {selectedClientObj
                       ? selectedClientObj.businessName || selectedClientObj.name
@@ -959,7 +1101,13 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
 
                 <TouchableOpacity
                   onPress={() => setCategoryPickerOpen(true)}
-                  style={[styles.typeFilterBtn, { backgroundColor: colors.bg, borderColor: colors.border }]}
+                  style={[
+                    styles.typeFilterBtn,
+                    {
+                      backgroundColor: isDark ? colors.cardSolid : 'rgba(255, 255, 255, 0.94)',
+                      borderColor: isDark ? colors.border : '#CEE0F7',
+                    },
+                  ]}
                 >
                   <Text numberOfLines={1} style={[styles.typeFilterText, { color: colors.textSecondary }]}>
                     {filterCategoryId === 'All'
@@ -971,7 +1119,15 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
               </View>
 
               {selectedClientObj && stats.total > 0 && (
-                <View style={[styles.readyBarWrap, { backgroundColor: colors.bg, borderColor: colors.border }]}>
+                <View
+                  style={[
+                    styles.readyBarWrap,
+                    {
+                      backgroundColor: isDark ? colors.cardSolid : 'rgba(255, 255, 255, 0.94)',
+                      borderColor: isDark ? colors.border : '#CEE0F7',
+                    },
+                  ]}
+                >
                   <View style={styles.readyTextRow}>
                     <Text style={[styles.readyLabel, { color: colors.textSecondary }]}>
                       Vault Ready ({stats.available}/{stats.total})
@@ -1010,8 +1166,20 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
                         style={[
                           styles.stagePill,
                           {
-                            backgroundColor: active ? colors.brand : colors.bg,
-                            borderColor: active ? colors.brand : colors.border,
+                            backgroundColor: active
+                              ? isDark
+                                ? colors.brand
+                                : '#0F2952'
+                              : isDark
+                              ? colors.cardSolid
+                              : 'rgba(255, 255, 255, 0.94)',
+                            borderColor: active
+                              ? isDark
+                                ? colors.brand
+                                : '#0F2952'
+                              : isDark
+                              ? colors.border
+                              : '#CEE0F7',
                           },
                         ]}
                       >
@@ -1032,9 +1200,28 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
           </View>
 
           {!selectedClientId ? (
-            <View style={[styles.listContent, { paddingTop: headerHeight + 14 }]}>
-              <View style={[styles.emptyBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <Ionicons name="folder-open-outline" size={38} color={colors.brand} />
+            <View style={[styles.emptyCenterWrap, { paddingTop: headerHeight }]}>
+              <View
+                style={[
+                  styles.emptyBox,
+                  {
+                    backgroundColor: isDark ? colors.cardSolid : 'rgba(255, 255, 255, 0.88)',
+                    borderColor: isDark ? colors.border : '#CEE0F7',
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.emptyIconCircle,
+                    { backgroundColor: isDark ? colors.brandSoft : '#E0ECFF' },
+                  ]}
+                >
+                  <Ionicons
+                    name="folder-open-outline"
+                    size={30}
+                    color={isDark ? colors.brandText : '#1E3A8A'}
+                  />
+                </View>
                 <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
                   Select a Client First
                 </Text>
@@ -1042,8 +1229,12 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
                   Choose a client to view their All, Uploaded, and Pending to Upload documents.
                 </Text>
                 <TouchableOpacity
+                  activeOpacity={0.85}
                   onPress={() => setClientPickerOpen(true)}
-                  style={[styles.selectClientCta, { backgroundColor: colors.brand }]}
+                  style={[
+                    styles.selectClientCta,
+                    { backgroundColor: isDark ? colors.brand : '#0F2952' },
+                  ]}
                 >
                   <Ionicons name="business-outline" size={16} color="#FFFFFF" />
                   <Text style={styles.ctaText}>Select Client</Text>
@@ -1080,13 +1271,21 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
                 />
               }
               ListEmptyComponent={
-                <View style={[styles.emptyBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                <View
+                  style={[
+                    styles.emptyBox,
+                    {
+                      backgroundColor: isDark ? colors.cardSolid : 'rgba(255, 255, 255, 0.9)',
+                      borderColor: isDark ? colors.border : '#CEE0F7',
+                    },
+                  ]}
+                >
                   <Ionicons name="folder-open-outline" size={34} color={colors.textMuted} />
                   <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
                     No documents found
                   </Text>
                   <Text style={[styles.emptyDesc, { color: colors.textMuted }]}>
-                    Tap Upload Documents or Import from WP to add client files.
+                    Tap Upload or WP to add client files.
                   </Text>
                 </View>
               }
@@ -1098,7 +1297,11 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
                       onPress={() => setPage((p) => Math.max(1, p - 1))}
                       style={[
                         styles.pageBtn,
-                        { backgroundColor: colors.card, borderColor: colors.border, opacity: page <= 1 ? 0.45 : 1 },
+                        {
+                          backgroundColor: isDark ? colors.cardSolid : 'rgba(255, 255, 255, 0.92)',
+                          borderColor: isDark ? colors.border : '#CEE0F7',
+                          opacity: page <= 1 ? 0.45 : 1,
+                        },
                       ]}
                     >
                       <Text style={[styles.pageBtnText, { color: colors.textPrimary }]}>Previous</Text>
@@ -1112,8 +1315,8 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
                       style={[
                         styles.pageBtn,
                         {
-                          backgroundColor: colors.card,
-                          borderColor: colors.border,
+                          backgroundColor: isDark ? colors.cardSolid : 'rgba(255, 255, 255, 0.92)',
+                          borderColor: isDark ? colors.border : '#CEE0F7',
                           opacity: page >= totalPages ? 0.45 : 1,
                         },
                       ]}
@@ -1125,7 +1328,7 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
               }
             />
           )}
-        </ScreenBackground>
+        </ImageBackground>
       )}
 
       {/* Pickers & Modals */}
@@ -1218,7 +1421,84 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   screen: { flex: 1 },
+  docsHeaderWrap: {
+    overflow: 'hidden',
+  },
+  docsHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingTop: 14,
+    paddingBottom: 30,
+    gap: 10,
+  },
+  docsHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+    minWidth: 0,
+  },
+  caBadgeCircle: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: 'rgba(212, 175, 55, 0.72)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    shadowColor: '#0F2952',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 5,
+    elevation: 3,
+  },
+  caBadgeImage: {
+    width: 39,
+    height: 39,
+  },
+  headerBrandDivider: {
+    width: 1,
+    height: 28,
+  },
+  docsHeaderTitles: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  docsHeaderTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+  },
+  docsHeaderSub: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  docsHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
+  },
+  headerFadeOverlay: {
+    height: 24,
+  },
+  headerFadeStep: {
+    flex: 1,
+  },
   bodyClip: { flex: 1, overflow: 'hidden' },
+  docsBodyWash: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(234, 241, 253, 0.14)',
+  },
   overlayHeader: {
     position: 'absolute',
     top: 0,
@@ -1259,9 +1539,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 10,
+    paddingHorizontal: 11,
     height: 34,
-    borderRadius: 10,
+    borderRadius: 999,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.16,
+    shadowRadius: 4,
+    elevation: 2,
   },
   headerCtaText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
   ctaText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
@@ -1272,8 +1557,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 7,
     borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 11,
+    borderRadius: 999,
+    paddingHorizontal: 12,
     paddingVertical: 9,
   },
   folderBtnText: { flex: 1, fontSize: 12.5, fontWeight: '700' },
@@ -1283,12 +1568,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 10,
+    borderRadius: 999,
+    paddingHorizontal: 12,
     paddingVertical: 9,
   },
   typeFilterText: { flex: 1, fontSize: 12, fontWeight: '600', marginRight: 4 },
-  readyBarWrap: { borderRadius: 11, borderWidth: 1, padding: 9, gap: 5 },
+  readyBarWrap: { borderRadius: 12, borderWidth: 1, padding: 10, gap: 6 },
   readyTextRow: { flexDirection: 'row', justifyContent: 'space-between' },
   readyLabel: { fontSize: 11.5, fontWeight: '700' },
   readyPct: { fontSize: 11.5, fontWeight: '800' },
@@ -1296,7 +1581,7 @@ const styles = StyleSheet.create({
   progressFill: { height: '100%', backgroundColor: '#10B981', borderRadius: 999 },
   stagePills: { gap: 7 },
   stagePill: {
-    paddingHorizontal: 11,
+    paddingHorizontal: 12,
     paddingVertical: 6.5,
     borderRadius: 999,
     borderWidth: 1,
@@ -1308,6 +1593,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: 13,
     gap: 9,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    elevation: 1,
   },
   docTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   docIcon: {
@@ -1317,8 +1607,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  docTitle: { fontSize: 14, fontWeight: '800' },
+  docTitle: { fontSize: 14, fontWeight: '700' },
   docMeta: { fontSize: 11.5, marginTop: 2 },
+  statusInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    flexShrink: 0,
+  },
+  statusDot: {
+    width: 6.5,
+    height: 6.5,
+    borderRadius: 4,
+  },
+  statusText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
   docSubRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -1336,7 +1641,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     maxWidth: '65%',
   },
-  clientTagText: { fontSize: 11.5, fontWeight: '700' },
+  clientTagText: { fontSize: 11.5, fontWeight: '600' },
   dateText: { fontSize: 11 },
   docActionBar: {
     flexDirection: 'row',
@@ -1346,20 +1651,31 @@ const styles = StyleSheet.create({
     paddingTop: 9,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
+  docRightIcons: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginLeft: 'auto',
+  },
+  mutedIconBtn: {
+    padding: 5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   pillBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
+    gap: 5,
+    paddingHorizontal: 11,
     paddingVertical: 6.5,
-    borderRadius: 9,
+    borderRadius: 999,
     borderWidth: 1,
   },
   pillBtnText: { fontSize: 11.5, fontWeight: '700' },
   iconAction: {
     width: 32,
     height: 32,
-    borderRadius: 9,
+    borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1377,38 +1693,61 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 12,
-    height: 38,
-    borderRadius: 11,
+    paddingHorizontal: 13,
+    height: 36,
+    borderRadius: 999,
   },
   addTypeBtnText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '700' },
   typeCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    borderRadius: 14,
+    borderRadius: 15,
     borderWidth: 1,
     padding: 12,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 5,
+    elevation: 1,
   },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 },
+  emptyCenterWrap: {
+    flex: 1,
+    paddingHorizontal: 18,
+    justifyContent: 'center',
+    paddingBottom: 24,
+  },
   emptyBox: {
     borderRadius: 18,
     borderWidth: 1,
-    padding: 28,
+    padding: 24,
     alignItems: 'center',
-    gap: 7,
-    marginTop: 18,
+    gap: 8,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
+    elevation: 2,
   },
-  emptyTitle: { fontSize: 15, fontWeight: '700' },
-  emptyDesc: { fontSize: 12.5, textAlign: 'center' },
+  emptyIconCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 2,
+  },
+  emptyTitle: { fontSize: 15.5, fontWeight: '800' },
+  emptyDesc: { fontSize: 12.5, textAlign: 'center', lineHeight: 18 },
   selectClientCta: {
-    marginTop: 8,
+    marginTop: 6,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 16,
+    paddingHorizontal: 18,
     paddingVertical: 10,
-    borderRadius: 11,
+    borderRadius: 999,
   },
   paginationRow: {
     flexDirection: 'row',
@@ -1419,7 +1758,7 @@ const styles = StyleSheet.create({
   pageBtn: {
     paddingHorizontal: 16,
     paddingVertical: 9,
-    borderRadius: 10,
+    borderRadius: 999,
     borderWidth: 1,
   },
   pageBtnText: { fontSize: 12.5, fontWeight: '700' },

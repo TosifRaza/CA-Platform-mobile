@@ -22,9 +22,8 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { EmployeeItem, isAdminRole, normalizeJobType } from '../types';
 import { getJobEmployees, getJobWorks } from '../utils/jobHelpers';
-import { getJobLiveStatus } from '../utils/jobStatusHelper';
+import { getJobLiveStatus, getToneColors } from '../utils/jobStatusHelper';
 import { FilterPickerModal, PickerOption } from '../components/common/FilterPickerModal';
-import { StatusBadge } from '../components/common/StatusBadge';
 import { AddNewJobModal } from '../components/jobs/AddNewJobModal';
 
 const CA_EMBLEM = require('../../assets/ca-emblem.png');
@@ -343,18 +342,13 @@ export const JobViewScreen: React.FC = () => {
     const companyName =
       job.companyName || job.clientId?.businessName || job.clientId?.name || 'Client';
     const liveStatus = getJobLiveStatus(job);
+    const statusColors = getToneColors(liveStatus.tone, colors);
     const avatarTheme = getStatusAvatarTheme(liveStatus.tone);
     const displayJobType = normalizeJobType(job.jobType);
     const showJobTypeTag =
       displayJobType === 'In House' ||
       displayJobType === 'Outhouse' ||
       displayJobType === 'Others';
-    const jobTypeTone =
-      displayJobType === 'In House'
-        ? 'purple'
-        : displayJobType === 'Outhouse'
-        ? 'amber'
-        : 'slate';
     const teamEmps = job.status === 'Unassigned' ? [] : getJobEmployees(job);
     const transfersCount = Array.isArray(job.switchHistory) ? job.switchHistory.length : 0;
     const canQuickAssign = isAdminOrCA && teamEmps.length === 0 && job.status !== 'Completed';
@@ -366,10 +360,10 @@ export const JobViewScreen: React.FC = () => {
         onPress={() => navigation.navigate('JobDetails', { job, allEmployees })}
         style={[
           styles.jobRow,
-          !isLast && {
-            borderBottomWidth: 1,
-            borderBottomColor: isDark ? colors.border : '#D5E2F6',
+          {
+            borderColor: isDark ? colors.border : '#D5E2F6',
           },
+          !isLast && styles.jobRowGap,
         ]}
       >
         <View style={[styles.avatarCircle, { backgroundColor: avatarTheme.bg }]}>
@@ -387,104 +381,119 @@ export const JobViewScreen: React.FC = () => {
                   {job.jobCode || 'JOB'}
                 </Text>
                 {showJobTypeTag && (
-                  <StatusBadge label={displayJobType} tone={jobTypeTone} compact />
+                  <Text
+                    style={[
+                      styles.jobTypeTagText,
+                      {
+                        color: colors.textSecondary,
+                        borderColor: isDark ? colors.border : '#CBD5E1',
+                      },
+                    ]}
+                  >
+                    {displayJobType}
+                  </Text>
                 )}
               </View>
             </View>
 
             <View style={styles.rowRightCol}>
-              <StatusBadge label={liveStatus.label} tone={liveStatus.tone} showDot compact />
-
-              <View style={styles.rowActionsLine}>
-                {canQuickAssign && (
-                  <TouchableOpacity
-                    onPress={(e) => {
-                      e.stopPropagation?.();
-                      navigation.navigate('JobDetails', {
-                        job,
-                        allEmployees,
-                        initialTab: 'team',
-                        openAssignInitially: true,
-                      });
-                    }}
-                    style={[
-                      styles.actionPillBtn,
-                      { backgroundColor: colors.cardSolid, borderColor: colors.border },
-                    ]}
-                  >
-                    <Ionicons
-                      name="person-add-outline"
-                      size={12}
-                      color={isDark ? '#93C5FD' : '#0F2952'}
-                    />
-                    <Text
-                      style={[
-                        styles.actionPillText,
-                        { color: isDark ? '#93C5FD' : '#0F2952' },
-                      ]}
-                    >
-                      Assign
-                    </Text>
-                  </TouchableOpacity>
-                )}
-
-                {!canQuickAssign && transfersCount > 0 && (
-                  <TouchableOpacity
-                    onPress={(e) => {
-                      e.stopPropagation?.();
-                      navigation.navigate('JobDetails', {
-                        job,
-                        allEmployees,
-                        initialTab: 'history',
-                      });
-                    }}
-                    style={[
-                      styles.actionPillBtn,
-                      { backgroundColor: colors.cardSolid, borderColor: colors.border },
-                    ]}
-                  >
-                    <Ionicons
-                      name="repeat"
-                      size={12}
-                      color={isDark ? '#93C5FD' : '#0F2952'}
-                    />
-                    <Text
-                      style={[
-                        styles.actionPillText,
-                        { color: isDark ? '#93C5FD' : '#0F2952' },
-                      ]}
-                    >
-                      {transfersCount}
-                    </Text>
-                  </TouchableOpacity>
-                )}
-
-                {isAdminOrCA && (
-                  <TouchableOpacity
-                    disabled={deletingId === job._id}
-                    onPress={(e) => {
-                      e.stopPropagation?.();
-                      handleDeleteJob(job);
-                    }}
-                    style={[
-                      styles.deleteCircleBtn,
-                      { backgroundColor: colors.roseBg, borderColor: colors.roseBorder },
-                    ]}
-                    accessibilityLabel={`Delete ${job.jobCode || 'job'}`}
-                  >
-                    {deletingId === job._id ? (
-                      <ActivityIndicator size="small" color={colors.rose} />
-                    ) : (
-                      <Ionicons name="trash-outline" size={13} color={colors.rose} />
-                    )}
-                  </TouchableOpacity>
-                )}
+              <View style={styles.statusInline}>
+                <View style={[styles.statusDot, { backgroundColor: statusColors.dot }]} />
+                <Text numberOfLines={1} style={[styles.statusText, { color: colors.textSecondary }]}>
+                  {liveStatus.label}
+                </Text>
               </View>
+
+              {(canQuickAssign || transfersCount > 0) && (
+                <View style={styles.rowActionsLine}>
+                  {canQuickAssign && (
+                    <TouchableOpacity
+                      onPress={(e) => {
+                        e.stopPropagation?.();
+                        navigation.navigate('JobDetails', {
+                          job,
+                          allEmployees,
+                          initialTab: 'team',
+                          openAssignInitially: true,
+                        });
+                      }}
+                      style={[
+                        styles.actionPillBtn,
+                        { borderColor: isDark ? colors.border : '#CBD5E1' },
+                      ]}
+                    >
+                      <Ionicons
+                        name="person-add-outline"
+                        size={12}
+                        color={colors.textSecondary}
+                      />
+                      <Text
+                        style={[
+                          styles.actionPillText,
+                          { color: colors.textSecondary },
+                        ]}
+                      >
+                        Assign
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+
+                  {!canQuickAssign && transfersCount > 0 && (
+                    <TouchableOpacity
+                      onPress={(e) => {
+                        e.stopPropagation?.();
+                        navigation.navigate('JobDetails', {
+                          job,
+                          allEmployees,
+                          initialTab: 'history',
+                        });
+                      }}
+                      style={[
+                        styles.actionPillBtn,
+                        { borderColor: isDark ? colors.border : '#CBD5E1' },
+                      ]}
+                    >
+                      <Ionicons
+                        name="repeat"
+                        size={12}
+                        color={colors.textSecondary}
+                      />
+                      <Text
+                        style={[
+                          styles.actionPillText,
+                          { color: colors.textSecondary },
+                        ]}
+                      >
+                        {transfersCount}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              )}
             </View>
           </View>
         </View>
 
-        <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
+        {isAdminOrCA && (
+          <TouchableOpacity
+            disabled={deletingId === job._id}
+            hitSlop={8}
+            onPress={(e) => {
+              e.stopPropagation?.();
+              handleDeleteJob(job);
+            }}
+            style={styles.deleteIconBtn}
+            accessibilityLabel={`Delete ${job.jobCode || 'job'}`}
+          >
+            {deletingId === job._id ? (
+              <ActivityIndicator size="small" color={colors.textMuted} />
+            ) : (
+              <Ionicons name="trash-outline" size={16} color={colors.textMuted} />
+            )}
+          </TouchableOpacity>
+        )}
+
+        <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
       </TouchableOpacity>
     );
   };
@@ -1237,9 +1246,14 @@ const styles = StyleSheet.create({
   jobRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 13,
-    paddingHorizontal: 4,
+    paddingVertical: 12,
+    paddingHorizontal: 10,
     gap: 11,
+    borderWidth: 1,
+    borderRadius: 14,
+  },
+  jobRowGap: {
+    marginBottom: 8,
   },
   avatarCircle: {
     width: 46,
@@ -1279,10 +1293,34 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
+  jobTypeTagText: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 6,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
   rowRightCol: {
     alignItems: 'flex-end',
-    gap: 6,
+    justifyContent: 'center',
+    gap: 5,
     flexShrink: 0,
+  },
+  statusInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  statusDot: {
+    width: 6.5,
+    height: 6.5,
+    borderRadius: 4,
+  },
+  statusText: {
+    fontSize: 12,
+    fontWeight: '600',
   },
   rowActionsLine: {
     flexDirection: 'row',
@@ -1293,20 +1331,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
     borderRadius: 999,
     borderWidth: 1,
   },
   actionPillText: {
-    fontSize: 11.5,
-    fontWeight: '700',
+    fontSize: 11,
+    fontWeight: '600',
   },
-  deleteCircleBtn: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    borderWidth: 1,
+  deleteIconBtn: {
+    padding: 4,
     alignItems: 'center',
     justifyContent: 'center',
   },
