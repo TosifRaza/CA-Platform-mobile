@@ -50,7 +50,6 @@ type WorkflowStage = 'All' | 'available' | 'not_available' | 'ready_to_request' 
 const PAGE_SIZE = 20;
 const CA_EMBLEM = require('../../assets/ca-emblem.png');
 const DOCS_HEADER_BG = require('../../assets/ca-docs-header-bg.jpg');
-const DOCS_BODY_BG = require('../../assets/ca-docs-bg.jpg');
 
 const normalizeDocName = (val?: string | null) => (val || '').trim().toLowerCase();
 
@@ -918,13 +917,7 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
       </View>
 
       {activeTab === 'types' ? (
-        <ImageBackground
-          source={DOCS_BODY_BG}
-          resizeMode="cover"
-          style={styles.bodyClip}
-          imageStyle={{ opacity: isDark ? 0.08 : 0.94 }}
-        >
-          {!isDark && <View pointerEvents="none" style={styles.docsBodyWash} />}
+        <View style={styles.bodyClip}>
           {/* Segmented Sub-tabs (Admin) */}
           {isAdmin && (
             <View style={styles.topBar}>
@@ -1008,15 +1001,9 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
               )}
             />
           )}
-        </ImageBackground>
+        </View>
       ) : (
-        <ImageBackground
-          source={DOCS_BODY_BG}
-          resizeMode="cover"
-          style={styles.bodyClip}
-          imageStyle={{ opacity: isDark ? 0.08 : 0.94 }}
-        >
-          {!isDark && <View pointerEvents="none" style={styles.docsBodyWash} />}
+        <View style={styles.bodyClip}>
           {/* Smooth 60fps UI-Thread Collapsing Header */}
           <View
             style={styles.overlayHeader}
@@ -1307,7 +1294,7 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
               }
             />
           )}
-        </ImageBackground>
+        </View>
       )}
 
       {/* Pickers & Modals */}
@@ -1478,14 +1465,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   bodyClip: { flex: 1, overflow: 'hidden' },
-  docsBodyWash: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    backgroundColor: 'rgba(234, 241, 253, 0.06)',
-  },
   overlayHeader: {
     position: 'absolute',
     top: 0,
@@ -1701,8 +1680,8 @@ const styles = StyleSheet.create({
   emptyCenterWrap: {
     flex: 1,
     paddingHorizontal: 18,
-    justifyContent: 'flex-end',
-    paddingBottom: 56,
+    justifyContent: 'center',
+    paddingBottom: 24,
   },
   emptyBox: {
     borderRadius: 18,
