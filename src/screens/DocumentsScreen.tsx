@@ -453,13 +453,13 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
 
   const headerSubtitle = useMemo(() => {
     if (activeTab === 'types') {
-      return `${docTypes.length} ${docTypes.length === 1 ? 'Type' : 'Types'} · Document Master`;
+      return `${docTypes.length} ${docTypes.length === 1 ? 'Type' : 'Types'} · Master`;
     }
     if (selectedClientObj) {
       const clientLabel = selectedClientObj.businessName || selectedClientObj.name;
       return `${clientLabel} · ${stats.available}/${stats.total} Ready`;
     }
-    return `${clients.length} ${clients.length === 1 ? 'Client' : 'Clients'} · Document Vault`;
+    return `${clients.length} ${clients.length === 1 ? 'Client' : 'Clients'} · Vault`;
   }, [activeTab, docTypes.length, selectedClientObj, stats.available, stats.total, clients.length]);
 
   const handleOpenOrShare = async (doc: ClientDocumentRecord, mode: 'preview' | 'share') => {
@@ -838,6 +838,7 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
           resizeMode="cover"
           imageStyle={{ opacity: isDark ? 0.14 : 1 }}
         >
+          {!isDark && <View pointerEvents="none" style={styles.headerLightScrim} />}
           <SafeAreaView edges={['top']}>
             <View style={styles.docsHeaderRow}>
               <View style={styles.docsHeaderLeft}>
@@ -1429,9 +1430,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 14,
-    paddingTop: 14,
-    paddingBottom: 30,
+    paddingTop: 18,
+    paddingBottom: 24,
     gap: 10,
+  },
+  headerLightScrim: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(234, 241, 253, 0.22)',
   },
   docsHeaderLeft: {
     flexDirection: 'row',
@@ -1497,7 +1506,7 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: 'rgba(234, 241, 253, 0.14)',
+    backgroundColor: 'rgba(234, 241, 253, 0.06)',
   },
   overlayHeader: {
     position: 'absolute',
@@ -1715,15 +1724,16 @@ const styles = StyleSheet.create({
   emptyCenterWrap: {
     flex: 1,
     paddingHorizontal: 18,
-    justifyContent: 'center',
-    paddingBottom: 24,
+    justifyContent: 'flex-end',
+    paddingBottom: 56,
   },
   emptyBox: {
     borderRadius: 18,
     borderWidth: 1,
-    padding: 24,
+    paddingVertical: 18,
+    paddingHorizontal: 20,
     alignItems: 'center',
-    gap: 8,
+    gap: 7,
     shadowColor: '#0F172A',
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.06,
