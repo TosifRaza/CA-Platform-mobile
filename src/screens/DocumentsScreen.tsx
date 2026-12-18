@@ -837,7 +837,6 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
           resizeMode="cover"
           imageStyle={{ opacity: isDark ? 0.14 : 1 }}
         >
-          {!isDark && <View pointerEvents="none" style={styles.headerLightScrim} />}
           <SafeAreaView edges={['top']}>
             <View style={styles.docsHeaderRow}>
               <View style={styles.docsHeaderLeft}>
@@ -1395,17 +1394,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 14,
-    paddingTop: 18,
-    paddingBottom: 42,
+    paddingTop: 14,
+    paddingBottom: 24,
     gap: 10,
-  },
-  headerLightScrim: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    backgroundColor: 'rgba(234, 241, 253, 0.14)',
   },
   docsHeaderLeft: {
     flexDirection: 'row',
@@ -1459,7 +1450,7 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   headerFadeOverlay: {
-    height: 28,
+    height: 20,
   },
   headerFadeStep: {
     flex: 1,
