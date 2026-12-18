@@ -927,28 +927,12 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
           {!isDark && <View pointerEvents="none" style={styles.docsBodyWash} />}
           {/* Segmented Sub-tabs (Admin) */}
           {isAdmin && (
-            <View
-              style={[
-                styles.topBar,
-                {
-                  backgroundColor: isDark ? 'rgba(22, 32, 51, 0.92)' : 'rgba(234, 241, 253, 0.85)',
-                  borderBottomColor: isDark ? colors.border : 'rgba(206, 224, 247, 0.9)',
-                },
-              ]}
-            >
+            <View style={styles.topBar}>
               {renderSegmentedTabs()}
             </View>
           )}
 
-          <View
-            style={[
-              styles.typeToolbar,
-              {
-                backgroundColor: isDark ? 'rgba(22, 32, 51, 0.9)' : 'rgba(255, 255, 255, 0.86)',
-                borderBottomColor: isDark ? colors.border : '#CEE0F7',
-              },
-            ]}
-          >
+          <View style={styles.typeToolbar}>
             <Text style={[styles.typeToolbarTitle, { color: colors.textSecondary }]}>
               Configured Document Types ({docTypes.length})
             </Text>
@@ -1056,8 +1040,6 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
                 style={[
                   styles.topBar,
                   {
-                    backgroundColor: isDark ? 'rgba(22, 32, 51, 0.94)' : 'rgba(234, 241, 253, 0.88)',
-                    borderBottomColor: isDark ? colors.border : 'rgba(206, 224, 247, 0.9)',
                     zIndex: 1,
                     opacity: headerMotion.topBarOpacity,
                     transform: [{ translateY: headerMotion.topBarTranslateY }],
@@ -1073,8 +1055,6 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
               style={[
                 styles.lowerPinnedWrap,
                 {
-                  backgroundColor: isDark ? 'rgba(22, 32, 51, 0.94)' : 'rgba(234, 241, 253, 0.88)',
-                  borderBottomColor: isDark ? colors.border : 'rgba(206, 224, 247, 0.9)',
                   zIndex: 3,
                   transform: [{ translateY: headerMotion.pinnedTranslateY }],
                 },
@@ -1206,8 +1186,7 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
                 style={[
                   styles.emptyBox,
                   {
-                    backgroundColor: isDark ? colors.cardSolid : 'rgba(255, 255, 255, 0.88)',
-                    borderColor: isDark ? colors.border : '#CEE0F7',
+                    borderColor: isDark ? colors.border : '#C5DAF6',
                   },
                 ]}
               >
@@ -1276,8 +1255,7 @@ export const DocumentsScreen: React.FC<DocumentsScreenProps> = ({
                   style={[
                     styles.emptyBox,
                     {
-                      backgroundColor: isDark ? colors.cardSolid : 'rgba(255, 255, 255, 0.9)',
-                      borderColor: isDark ? colors.border : '#CEE0F7',
+                      borderColor: isDark ? colors.border : '#C5DAF6',
                     },
                   ]}
                 >
@@ -1516,9 +1494,9 @@ const styles = StyleSheet.create({
     zIndex: 10,
   },
   topBar: {
-    borderBottomWidth: 1,
     paddingHorizontal: 14,
-    paddingVertical: 9,
+    paddingTop: 4,
+    paddingBottom: 6,
   },
   tabSwitcher: {
     flexDirection: 'row',
@@ -1539,10 +1517,9 @@ const styles = StyleSheet.create({
   subTabText: { fontSize: 12.5, fontWeight: '700' },
   lowerPinnedWrap: {
     paddingHorizontal: 12,
-    paddingTop: 10,
-    paddingBottom: 10,
-    borderBottomWidth: 1,
-    gap: 9,
+    paddingTop: 4,
+    paddingBottom: 8,
+    gap: 8,
   },
   headerCtaBtn: {
     flexDirection: 'row',
@@ -1694,8 +1671,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
-    padding: 12,
-    borderBottomWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
   },
   typeToolbarTitle: { fontSize: 12.5, fontWeight: '700' },
   addTypeBtn: {
@@ -1734,11 +1711,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     alignItems: 'center',
     gap: 7,
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
-    elevation: 2,
   },
   emptyIconCircle: {
     width: 56,
