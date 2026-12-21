@@ -51,7 +51,7 @@ export const getJobStatusTone = (status?: string): StatusTone => {
   const s = String(status || '').toLowerCase();
   if (s.includes('complete') || s.includes('filed') || s.includes('accept')) return 'emerald';
   if (s.includes('progress') || s.includes('review') || s.includes('submit')) return 'blue';
-  if (s.includes('unassigned') || s.includes('pending')) return 'amber';
+  if (s.includes('pause') || s.includes('hold') || s.includes('unassigned') || s.includes('pending')) return 'amber';
   if (s.includes('overdue') || s.includes('reject')) return 'rose';
   return 'indigo';
 };
@@ -146,6 +146,15 @@ export const getEmployeeLiveStatus = (
     };
   }
 
+  if (workStatus === 'Paused') {
+    return {
+      label: 'Paused · On Hold',
+      shortLabel: 'Paused',
+      tone: 'amber',
+      tooltip: assignment?.todayLog?.summary || 'Work temporarily paused / on hold',
+    };
+  }
+
   if (todayStatus === 'Worked' || todayStatus === 'Completed' || workStatus === 'In Progress') {
     return {
       label: 'Working',
@@ -156,10 +165,10 @@ export const getEmployeeLiveStatus = (
   }
 
   return {
-    label: 'Accepted',
-    shortLabel: 'Accepted',
+    label: 'Accepted · Not Started',
+    shortLabel: 'Not Started',
     tone: 'emerald',
-    tooltip: 'Accepted - awaiting first daily progress update',
+    tooltip: 'Accepted - awaiting work start or daily progress update',
   };
 };
 
@@ -262,6 +271,14 @@ export const getJobLiveStatus = (job: any): JobLiveStatus => {
     return { label: 'Blocked', subLabel: 'Waiting on blocker', tone: 'rose' };
   }
 
+  if (job.status === 'Paused' || job.isWorkPushed) {
+    return {
+      label: 'Paused / On Hold',
+      subLabel: job.workPushReason || 'Work paused by assignee',
+      tone: 'amber',
+    };
+  }
+
   const anyWorked = accepted.some(
     (a) =>
       a.todayLog?.workStatus === 'Worked' ||
@@ -273,6 +290,15 @@ export const getJobLiveStatus = (job: any): JobLiveStatus => {
       label: 'In Progress',
       subLabel: total > 1 ? `${accepted.length}/${total} active` : 'Working',
       tone: 'blue',
+    };
+  }
+
+  const anyPaused = accepted.some((a) => a.workStatus === 'Paused');
+  if (anyPaused) {
+    return {
+      label: 'Paused / On Hold',
+      subLabel: job.workPushReason || 'Work paused by assignee',
+      tone: 'amber',
     };
   }
 

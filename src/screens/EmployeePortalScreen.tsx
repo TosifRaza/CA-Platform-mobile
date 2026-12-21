@@ -22,10 +22,12 @@ import { EmployeeItem } from '../types';
 import { getFriendlyErrorMessage } from '../utils/secureStorage';
 import { formatDate } from '../utils/fileHelper';
 import { getJobWorks, getPrimaryDueDate } from '../utils/jobHelpers';
+import { getJobLiveStatus } from '../utils/jobStatusHelper';
 import { AppHeader } from '../components/common/AppHeader';
 import { ScreenBackground } from '../components/common/ScreenBackground';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { WorkPathBadge } from '../components/common/WorkPathBadge';
+import { EmployeeStatusModal } from '../components/jobs/EmployeeStatusModal';
 import { MissingDocumentModal } from '../components/jobs/MissingDocumentModal';
 import { TransferJobModal } from '../components/jobs/TransferJobModal';
 
@@ -88,6 +90,8 @@ export const EmployeePortalScreen: React.FC<EmployeePortalScreenProps> = ({
   const [transferJob, setTransferJob] = useState<any | null>(null);
   const [missingDocJob, setMissingDocJob] = useState<any | null>(null);
   const [resolvingDocId, setResolvingDocId] = useState<string | null>(null);
+  const [statusModalJob, setStatusModalJob] = useState<any | null>(null);
+  const [startingId, setStartingId] = useState<string | null>(null);
 
   const loadMyJobs = useCallback(async (isPull = false) => {
     try {
@@ -274,6 +278,26 @@ export const EmployeePortalScreen: React.FC<EmployeePortalScreenProps> = ({
     }
   };
 
+  const handleQuickStartOrResume = async (job: any) => {
+    const workStatus = job.myAssignment?.workStatus || 'Not Started';
+    const isPaused = job.status === 'Paused' || job.isWorkPushed || workStatus === 'Paused';
+    try {
+      setStartingId(job._id);
+      if (isPaused) {
+        const res = await api.patch(`/jobs/${job._id}/work-push`, { isWorkPushed: false });
+        Alert.alert('Work Resumed', res.data?.message || 'Status updated to In Progress and Admin notified.');
+      } else {
+        const res = await api.patch(`/jobs/${job._id}/start`, {});
+        Alert.alert('Work Started', res.data?.message || 'Job marked as In Progress and Admin notified.');
+      }
+      await loadMyJobs(true);
+    } catch (err: any) {
+      Alert.alert('Status Update Failed', getFriendlyErrorMessage(err, 'Could not start work'));
+    } finally {
+      setStartingId(null);
+    }
+  };
+
   const renderJobCard = ({ item: job }: { item: any }) => {
     const clientName =
       job.companyName || job.clientId?.businessName || job.clientId?.name || 'Client';
@@ -284,6 +308,8 @@ export const EmployeePortalScreen: React.FC<EmployeePortalScreenProps> = ({
     const isPending = acc === 'Pending' && !isCompleted;
     const isAccepted = acc === 'Accepted' && !isCompleted && !isSubmitted;
     const isDocOnly = job.myAssignment?.assignmentType === 'Doc Only';
+    const isPaused = job.status === 'Paused' || job.isWorkPushed || workStatus === 'Paused';
+    const isNotStarted = !isPaused && workStatus === 'Not Started';
     const todayLog = job.myTodayLog;
     const works = getJobWorks(job);
     const dueDate = getPrimaryDueDate(job);
@@ -291,6 +317,7 @@ export const EmployeePortalScreen: React.FC<EmployeePortalScreenProps> = ({
       ? job.documentRequests.filter((dr: any) => dr.status === 'Open')
       : [];
 
+    const liveStatus = getJobLiveStatus(job);
     const badge = isCompleted
       ? { label: 'Completed', tone: 'emerald' as const }
       : acc === 'Rejected'
@@ -299,9 +326,7 @@ export const EmployeePortalScreen: React.FC<EmployeePortalScreenProps> = ({
       ? { label: 'Submitted', tone: 'indigo' as const }
       : isPending
       ? { label: 'Pending Accept', tone: 'amber' as const }
-      : todayLog?.workStatus === 'Blocked'
-      ? { label: 'Blocked', tone: 'rose' as const }
-      : { label: 'Active', tone: 'blue' as const };
+      : { label: liveStatus.label, tone: liveStatus.tone };
 
     return (
       <TouchableOpacity
@@ -330,6 +355,14 @@ export const EmployeePortalScreen: React.FC<EmployeePortalScreenProps> = ({
             {works.slice(0, 3).map((w: any, idx: number) => (
               <WorkPathBadge key={w?._id || idx} workName={w?.workName || 'Work'} variant="plain" />
             ))}
+          </View>
+        )}
+
+        {isPaused && !!job.workPushReason && (
+          <View style={[styles.todayBox, { backgroundColor: colors.amberBg, borderColor: colors.amberBorder }]}>
+            <Text style={[styles.todayLabel, { color: colors.amber }]}>
+              Paused: {job.workPushReason}
+            </Text>
           </View>
         )}
 
@@ -404,28 +437,57 @@ export const EmployeePortalScreen: React.FC<EmployeePortalScreenProps> = ({
 
         {isAccepted && !isDocOnly && (
           <View style={[styles.actionsBar, { borderTopColor: colors.border }]}>
+            {(isNotStarted || isPaused) ? (
+              <TouchableOpacity
+                disabled={startingId === job._id}
+                onPress={(e) => {
+                  e.stopPropagation?.();
+                  handleQuickStartOrResume(job);
+                }}
+                style={[
+                  styles.outlineAction,
+                  {
+                    backgroundColor: colors.brand,
+                    borderColor: colors.brand,
+                  },
+                ]}
+              >
+                {startingId === job._id ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Ionicons name="play" size={13} color="#FFFFFF" />
+                )}
+                <Text style={[styles.outlineActionText, { color: '#FFFFFF' }]}>
+                  {isPaused ? 'Resume' : 'Start Work'}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+
             <TouchableOpacity
               onPress={(e) => {
                 e.stopPropagation?.();
-                openDailyLogModal(job);
+                setStatusModalJob(job);
               }}
-              style={[styles.outlineAction, { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder }]}
+              style={[
+                styles.outlineAction,
+                { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder },
+              ]}
             >
-              <Ionicons name="create-outline" size={14} color={colors.brand} />
-              <Text style={[styles.outlineActionText, { color: colors.brandText }]}>
-                {todayLog ? 'Update Log' : 'Daily Log'}
-              </Text>
+              <Ionicons name="swap-horizontal-outline" size={14} color={colors.brand} />
+              <Text style={[styles.outlineActionText, { color: colors.brandText }]}>Status</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               onPress={(e) => {
                 e.stopPropagation?.();
-                setMissingDocJob(job);
+                openDailyLogModal(job);
               }}
-              style={[styles.outlineAction, { backgroundColor: colors.amberBg, borderColor: colors.amberBorder }]}
+              style={[styles.outlineAction, { backgroundColor: colors.indigoBg, borderColor: colors.indigoBorder }]}
             >
-              <Ionicons name="document-attach-outline" size={14} color={colors.amber} />
-              <Text style={[styles.outlineActionText, { color: colors.amber }]}>Missing Doc</Text>
+              <Ionicons name="create-outline" size={14} color={colors.indigo} />
+              <Text style={[styles.outlineActionText, { color: colors.indigo }]}>
+                {todayLog ? 'Update Log' : 'Daily Log'}
+              </Text>
             </TouchableOpacity>
 
             {mode === 'jobs' && (
@@ -823,6 +885,28 @@ export const EmployeePortalScreen: React.FC<EmployeePortalScreenProps> = ({
         onClose={() => setMissingDocJob(null)}
         job={missingDocJob}
         onCreated={() => loadMyJobs(true)}
+      />
+
+      <EmployeeStatusModal
+        visible={Boolean(statusModalJob)}
+        job={statusModalJob}
+        onClose={() => setStatusModalJob(null)}
+        onUpdated={() => loadMyJobs(true)}
+        onOpenDailyLog={(targetJob) => openDailyLogModal(targetJob)}
+        onOpenMissingDoc={(targetJob) => setMissingDocJob(targetJob)}
+        onOpenSubmit={(targetJob) => {
+          const activeWorkTeam = Array.isArray(targetJob.employeeAssignments)
+            ? targetJob.employeeAssignments.filter(
+                (a: any) => a.isActive !== false && a.assignmentType !== 'Doc Only'
+              )
+            : [];
+          const isTeamJob =
+            activeWorkTeam.length > 1 ||
+            (Array.isArray(targetJob.employeeIds) && targetJob.employeeIds.length > 1);
+          setSubmitJob(targetJob);
+          setSubmissionScope(isTeamJob ? 'My Part' : 'Full Job');
+          setSubmissionRemarks('');
+        }}
       />
     </View>
   );

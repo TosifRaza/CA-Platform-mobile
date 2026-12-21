@@ -29,6 +29,8 @@ interface ClientDocumentsPanelProps {
   requiredDocumentNames?: string[];
   allowQuickUpload?: boolean;
   showOtherDocs?: boolean;
+  variant?: 'cards' | 'split-table';
+  onRequestDocs?: () => void;
   onDocumentsChanged?: () => void;
   onOpenWhatsAppImport?: (clientId: string, presetDocName?: string) => void;
 }
@@ -51,6 +53,8 @@ export const ClientDocumentsPanel: React.FC<ClientDocumentsPanelProps> = ({
   requiredDocumentNames = [],
   allowQuickUpload = true,
   showOtherDocs = true,
+  variant = 'cards',
+  onRequestDocs,
   onDocumentsChanged,
   onOpenWhatsAppImport,
 }) => {
@@ -256,6 +260,283 @@ export const ClientDocumentsPanel: React.FC<ClientDocumentsPanelProps> = ({
       : docs.length > 0
       ? Math.round((availableCount / docs.length) * 100)
       : 0;
+
+  if (variant === 'split-table') {
+    const splitRows =
+      uniqueRequired.length > 0
+        ? uniqueRequired.map((reqName) => {
+            const match = clientDocByName.get(normalizeName(reqName)) || null;
+            return {
+              key: reqName,
+              name: reqName,
+              available: isDocAvailable(match),
+              matchedDoc: match,
+            };
+          })
+        : docs.map((d) => ({
+            key: d._id,
+            name: getDocTitle(d),
+            available: isDocAvailable(d),
+            matchedDoc: d,
+          }));
+
+    const splitReadyCount = splitRows.filter((r) => r.available).length;
+    const splitTotalCount = splitRows.length;
+    const allReady = splitTotalCount > 0 && splitReadyCount === splitTotalCount;
+
+    const renderSplitRow = (
+      row: {
+        key: string;
+        name: string;
+        available: boolean;
+        matchedDoc: ClientDocumentRecord | null;
+      },
+      isLast: boolean
+    ) => {
+      const isUploading = uploadingKey === normalizeName(row.name);
+      const isOpening = Boolean(row.matchedDoc && openingId === row.matchedDoc._id);
+      return (
+        <View
+          key={row.key}
+          style={[
+            styles.docTableRow,
+            !isLast && {
+              borderBottomWidth: 1,
+              borderBottomColor: colors.border,
+            },
+          ]}
+        >
+          {/* Left: Required Document (checkmark or X) */}
+          <View style={styles.docTableCell}>
+            <View style={styles.docSplitRow}>
+              <Ionicons
+                name={row.available ? 'checkmark-circle' : 'close-circle'}
+                size={16}
+                color={row.available ? colors.emerald : colors.rose}
+                style={styles.docSplitIcon}
+              />
+              <View style={styles.docStatusTextWrap}>
+                <Text style={[styles.docStatusName, { color: colors.textPrimary }]}>
+                  {row.name}
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          <View style={[styles.docSplitDivider, { backgroundColor: colors.border }]} />
+
+          {/* Right: Available Document preview OR Upload pill */}
+          <View style={styles.docTableCell}>
+            {row.available && row.matchedDoc ? (
+              <TouchableOpacity
+                activeOpacity={0.7}
+                onPress={() => handleOpenOrDownload(row.matchedDoc!, 'preview')}
+                disabled={isOpening}
+                style={styles.docSplitRow}
+                hitSlop={4}
+              >
+                {isOpening ? (
+                  <ActivityIndicator
+                    size="small"
+                    color={colors.emerald}
+                    style={styles.docSplitIcon}
+                  />
+                ) : (
+                  <Ionicons
+                    name="checkmark-circle"
+                    size={16}
+                    color={colors.emerald}
+                    style={styles.docSplitIcon}
+                  />
+                )}
+                <View style={styles.docStatusTextWrap}>
+                  <Text style={[styles.docStatusName, { color: colors.textPrimary }]}>
+                    {row.name}
+                  </Text>
+                  {row.matchedDoc.originalName ? (
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.docStatusSub, { color: colors.textMuted }]}
+                    >
+                      {row.matchedDoc.originalName}
+                    </Text>
+                  ) : null}
+                </View>
+              </TouchableOpacity>
+            ) : allowQuickUpload ? (
+              <TouchableOpacity
+                activeOpacity={0.75}
+                onPress={() => promptQuickUpload(row.name, row.matchedDoc)}
+                disabled={isUploading}
+                style={[
+                  styles.docUploadPillBtn,
+                  { backgroundColor: colors.indigoBg, borderColor: colors.indigoBorder },
+                ]}
+                hitSlop={4}
+              >
+                {isUploading ? (
+                  <ActivityIndicator size="small" color={colors.indigo} />
+                ) : (
+                  <>
+                    <Ionicons name="cloud-upload-outline" size={14} color={colors.indigo} />
+                    <Text style={[styles.docUploadPillText, { color: colors.indigo }]}>
+                      Upload
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            ) : (
+              <Text style={[styles.docStatusSub, { color: colors.textMuted }]}>Pending</Text>
+            )}
+          </View>
+        </View>
+      );
+    };
+
+    return (
+      <View style={styles.splitOuterWrap}>
+        <View
+          style={[
+            styles.splitCard,
+            { backgroundColor: colors.cardSolid, borderColor: colors.border },
+          ]}
+        >
+          <View style={styles.docsCardHeader}>
+            <View style={[styles.docsHeaderBadge, { backgroundColor: colors.brandSoft }]}>
+              <Ionicons name="document-text-outline" size={18} color={colors.brandText} />
+            </View>
+            <View style={styles.docsTitleWrap}>
+              <Text style={[styles.docsSectionTitle, { color: colors.textPrimary }]}>
+                Documents
+              </Text>
+              <Text style={[styles.docsSectionSub, { color: colors.textMuted }]}>
+                {splitTotalCount > 0
+                  ? `${splitReadyCount} of ${splitTotalCount} available`
+                  : 'No required documents configured'}
+              </Text>
+            </View>
+            {onRequestDocs && (
+              <TouchableOpacity
+                onPress={onRequestDocs}
+                style={[
+                  styles.requestDocsPill,
+                  { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder },
+                ]}
+                hitSlop={4}
+              >
+                <Ionicons name="mail-outline" size={14} color={colors.brandText} />
+                <Text style={[styles.requestDocsPillText, { color: colors.brandText }]}>
+                  Request Docs
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {loading ? (
+            <View style={styles.centerState}>
+              <ActivityIndicator size="small" color={colors.brand} />
+              <Text style={[styles.mutedText, { color: colors.textMuted }]}>
+                Checking client documents...
+              </Text>
+            </View>
+          ) : (
+            <View style={[styles.docSplitBox, { borderColor: colors.border }]}>
+              <View
+                style={[
+                  styles.docTableRow,
+                  styles.docTableHeaderRow,
+                  { backgroundColor: colors.bg, borderBottomColor: colors.border },
+                ]}
+              >
+                <View style={styles.docTableCell}>
+                  <Text style={[styles.docSplitHeader, { color: colors.textSecondary }]}>
+                    Required Document ({splitTotalCount})
+                  </Text>
+                </View>
+                <View style={[styles.docSplitDivider, { backgroundColor: colors.border }]} />
+                <View style={styles.docTableCell}>
+                  <Text style={[styles.docSplitHeader, { color: colors.textSecondary }]}>
+                    Available Document ({splitReadyCount})
+                  </Text>
+                </View>
+              </View>
+
+              {splitRows.length === 0 ? (
+                <View style={styles.docEmptyRow}>
+                  <Text style={[styles.mutedText, { color: colors.textMuted }]}>
+                    No required documents assigned to this job.
+                  </Text>
+                </View>
+              ) : (
+                splitRows.map((row, idx) => renderSplitRow(row, idx === splitRows.length - 1))
+              )}
+            </View>
+          )}
+
+          {uniqueRequired.length > 0 && showOtherDocs && otherClientDocs.length > 0 && (
+            <View style={styles.otherSection}>
+              <TouchableOpacity
+                onPress={() => setShowOtherList((v) => !v)}
+                style={styles.otherToggle}
+              >
+                <Ionicons
+                  name={showOtherList ? 'chevron-down' : 'chevron-forward'}
+                  size={15}
+                  color={colors.textMuted}
+                />
+                <Text style={[styles.otherToggleText, { color: colors.textSecondary }]}>
+                  Other Vault Documents ({otherClientDocs.length})
+                </Text>
+              </TouchableOpacity>
+
+              {showOtherList && (
+                <View style={[styles.docSplitBox, { borderColor: colors.border }]}>
+                  {otherClientDocs.map((doc, idx) =>
+                    renderSplitRow(
+                      {
+                        key: doc._id,
+                        name: getDocTitle(doc),
+                        available: isDocAvailable(doc),
+                        matchedDoc: doc,
+                      },
+                      idx === otherClientDocs.length - 1
+                    )
+                  )}
+                </View>
+              )}
+            </View>
+          )}
+        </View>
+
+        {splitTotalCount > 0 && (
+          <View
+            style={[
+              styles.completionNoticeCard,
+              allReady
+                ? { backgroundColor: colors.emeraldBg, borderColor: colors.emeraldBorder }
+                : { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder },
+            ]}
+          >
+            <Ionicons
+              name={allReady ? 'shield-checkmark' : 'information-circle'}
+              size={20}
+              color={allReady ? colors.emerald : colors.brandText}
+            />
+            <Text
+              style={[
+                styles.completionNoticeText,
+                { color: allReady ? colors.emerald : colors.brandText },
+              ]}
+            >
+              {allReady
+                ? 'All required documents are uploaded and ready for this job.'
+                : 'Please upload the missing documents to complete the job requirements.'}
+            </Text>
+          </View>
+        )}
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.panel, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -789,5 +1070,137 @@ const styles = StyleSheet.create({
   otherToggleText: {
     fontSize: 12,
     fontWeight: '700',
+  },
+  splitOuterWrap: {
+    gap: 12,
+  },
+  splitCard: {
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 14,
+    gap: 12,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  docsCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  docsHeaderBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  docsTitleWrap: {
+    flex: 1,
+    gap: 1,
+  },
+  docsSectionTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  docsSectionSub: {
+    fontSize: 11.5,
+    fontWeight: '500',
+  },
+  requestDocsPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  requestDocsPillText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  docSplitBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  docTableRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+  },
+  docTableHeaderRow: {
+    borderBottomWidth: 1,
+  },
+  docTableCell: {
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    justifyContent: 'center',
+  },
+  docSplitHeader: {
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  docSplitDivider: {
+    width: 1,
+    alignSelf: 'stretch',
+  },
+  docEmptyRow: {
+    paddingHorizontal: 10,
+    paddingVertical: 12,
+  },
+  docSplitRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+  },
+  docSplitIcon: {
+    marginTop: 1,
+  },
+  docStatusTextWrap: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  docStatusName: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  docStatusSub: {
+    fontSize: 10.5,
+    fontWeight: '500',
+  },
+  docUploadPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  docUploadPillText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  completionNoticeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+  },
+  completionNoticeText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 17,
   },
 });

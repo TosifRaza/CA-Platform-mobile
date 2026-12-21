@@ -254,6 +254,7 @@ export const JobViewScreen: React.FC = () => {
         { value: 'All', label: 'All Statuses' },
         { value: 'Assigned', label: 'Assigned' },
         { value: 'In Progress', label: 'In Progress' },
+        { value: 'Paused', label: 'Paused / On Hold' },
         { value: 'Submitted for Review', label: 'Submitted for Review' },
         { value: 'Completed', label: 'Completed' },
         { value: 'Unassigned', label: 'Unassigned' },

@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  ImageBackground,
   Linking,
   ScrollView,
   StyleSheet,
@@ -31,12 +30,12 @@ import {
   getJobStatusTone,
 } from '../utils/jobStatusHelper';
 import { StatusBadge } from '../components/common/StatusBadge';
-import { ScreenBackground } from '../components/common/ScreenBackground';
 import { WorkPathBadge } from '../components/common/WorkPathBadge';
 import { ClientDocumentsPanel } from '../components/documents/ClientDocumentsPanel';
+import { EmployeeStatusModal } from '../components/jobs/EmployeeStatusModal';
+import { MissingDocumentModal } from '../components/jobs/MissingDocumentModal';
 import { TransferJobModal } from '../components/jobs/TransferJobModal';
-
-const HEADER_BG = require('../../assets/ca-header-bg.jpg');
+import { getFriendlyErrorMessage } from '../utils/secureStorage';
 
 export type JobDetailTab = 'overview' | 'dates' | 'docs' | 'team' | 'activity' | 'submission';
 
@@ -89,6 +88,12 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
   const [scopeWorkIds, setScopeWorkIds] = useState<string[]>([]);
   const [savingScope, setSavingScope] = useState(false);
   const [deletingJob, setDeletingJob] = useState(false);
+  const [missingDocModalOpen, setMissingDocModalOpen] = useState(false);
+  const [statusModalOpen, setStatusModalOpen] = useState(false);
+  const [startingWork, setStartingWork] = useState(false);
+  const [respondingInvite, setRespondingInvite] = useState(false);
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [rejectReason, setRejectReason] = useState('');
 
   if (!job) return null;
 
@@ -370,6 +375,83 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
     }
   };
 
+  const pageBg = isDark ? colors.bg : '#FFFFFF';
+  const subtleBg = isDark ? colors.card : '#F3F6FA';
+  const subtleBorder = isDark ? colors.border : '#E5ECF4';
+
+  const myEmployeeId = user?.employeeId ? String(user.employeeId) : '';
+  const myAssignment = useMemo(() => {
+    if (isAdminOrCA) return null;
+    if (job.myAssignment) return job.myAssignment;
+    if (!myEmployeeId || !Array.isArray(job.employeeAssignments)) return null;
+    return (
+      job.employeeAssignments.find(
+        (a: any) =>
+          String(a.employeeId?._id || a.employeeId || '') === myEmployeeId &&
+          a.isActive !== false
+      ) || null
+    );
+  }, [isAdminOrCA, job, myEmployeeId]);
+
+  const myAccStatus = myAssignment?.acceptanceStatus || 'Pending';
+  const myWorkStatus = myAssignment?.workStatus || 'Not Started';
+  const isMyDocOnly = myAssignment?.assignmentType === 'Doc Only';
+  const isPausedJob =
+    job.status === 'Paused' || job.isWorkPushed || myWorkStatus === 'Paused';
+
+  const handleEmployeeAccept = async () => {
+    try {
+      setRespondingInvite(true);
+      const res = await api.patch(`/jobs/${job._id}/respond`, { action: 'accept' });
+      Alert.alert('Accepted', res.data?.message || `Accepted ${job.jobCode}`);
+      await refreshJob();
+    } catch (err: any) {
+      Alert.alert('Failed', getFriendlyErrorMessage(err, 'Could not accept job'));
+    } finally {
+      setRespondingInvite(false);
+    }
+  };
+
+  const handleEmployeeReject = async () => {
+    if (rejectReason.trim().length < 3) {
+      Alert.alert('Reason Required', 'Please enter a short reason (min 3 characters).');
+      return;
+    }
+    try {
+      setRespondingInvite(true);
+      const res = await api.patch(`/jobs/${job._id}/respond`, {
+        action: 'reject',
+        reason: rejectReason.trim(),
+      });
+      Alert.alert('Rejected', res.data?.message || `Rejected ${job.jobCode}`);
+      setRejectOpen(false);
+      setRejectReason('');
+      navigation.goBack();
+    } catch (err: any) {
+      Alert.alert('Failed', getFriendlyErrorMessage(err, 'Could not reject job'));
+    } finally {
+      setRespondingInvite(false);
+    }
+  };
+
+  const handleEmployeeQuickStartOrResume = async () => {
+    try {
+      setStartingWork(true);
+      if (isPausedJob) {
+        const res = await api.patch(`/jobs/${job._id}/work-push`, { isWorkPushed: false });
+        Alert.alert('Work Resumed', res.data?.message || 'Status updated to In Progress.');
+      } else {
+        const res = await api.patch(`/jobs/${job._id}/start`, {});
+        Alert.alert('Work Started', res.data?.message || 'Job marked as In Progress.');
+      }
+      await refreshJob();
+    } catch (err: any) {
+      Alert.alert('Failed', getFriendlyErrorMessage(err, 'Could not update work status'));
+    } finally {
+      setStartingWork(false);
+    }
+  };
+
   const tabs: { key: JobDetailTab; label: string; icon: any; count: number | null }[] = [
     { key: 'overview', label: 'Overview', icon: 'layers-outline', count: null },
     { key: 'dates', label: 'Dates', icon: 'calendar-outline', count: null },
@@ -380,121 +462,147 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
   ];
 
   return (
-    <View style={[styles.safe, { backgroundColor: colors.bg }]}>
-      {/* Page Header */}
-      <View style={[styles.headerWrap, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
-        <ImageBackground
-          source={HEADER_BG}
-          resizeMode="cover"
-          imageStyle={{ opacity: isDark ? 0.08 : 0.92 }}
-        >
-          <SafeAreaView edges={['top']} style={styles.header}>
-            <View style={styles.headerTop}>
-              <TouchableOpacity
-                onPress={() => navigation.goBack()}
-                hitSlop={10}
-                style={[styles.backBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
-              >
-                <Ionicons name="arrow-back" size={20} color={colors.textPrimary} />
-              </TouchableOpacity>
+    <View style={[styles.safe, { backgroundColor: pageBg }]}>
+      {/* Clean Flat Page Header */}
+      <View style={[styles.headerWrap, { backgroundColor: pageBg, borderBottomColor: colors.border }]}>
+        <SafeAreaView edges={['top']} style={styles.header}>
+          <View style={styles.headerTop}>
+            <TouchableOpacity
+              onPress={() => navigation.goBack()}
+              hitSlop={10}
+              style={[
+                styles.backBtn,
+                {
+                  backgroundColor: isDark ? colors.card : '#F8FAFC',
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <Ionicons name="arrow-back" size={20} color={colors.textPrimary} />
+            </TouchableOpacity>
 
-              <View style={styles.headerCenter}>
-                <Text numberOfLines={1} style={[styles.clientTitle, { color: colors.textPrimary }]}>
-                  {companyName}
+            <View style={styles.headerCenter}>
+              <Text numberOfLines={1} style={[styles.clientTitle, { color: colors.textPrimary }]}>
+                {companyName}
+              </Text>
+              {!!contactClientName && (
+                <Text numberOfLines={1} style={[styles.metaLine, { color: colors.textMuted }]}>
+                  Client: {contactClientName}
                 </Text>
-                {!!contactClientName && (
-                  <Text numberOfLines={1} style={[styles.metaLine, { color: colors.textMuted }]}>
-                    Client: {contactClientName}
-                  </Text>
-                )}
-              </View>
+              )}
+            </View>
 
-              <View style={styles.headerRightBtns}>
+            <View style={styles.headerRightBtns}>
+              <TouchableOpacity
+                onPress={refreshJob}
+                disabled={refreshing}
+                style={[
+                  styles.backBtn,
+                  {
+                    backgroundColor: pageBg,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                {refreshing ? (
+                  <ActivityIndicator size="small" color={colors.brand} />
+                ) : (
+                  <Ionicons name="refresh" size={18} color={colors.textPrimary} />
+                )}
+              </TouchableOpacity>
+              {isAdminOrCA && (
                 <TouchableOpacity
-                  onPress={refreshJob}
-                  disabled={refreshing}
-                  style={[styles.backBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+                  onPress={handleDeleteJob}
+                  disabled={deletingJob}
+                  style={[
+                    styles.backBtn,
+                    {
+                      backgroundColor: pageBg,
+                      borderColor: isDark ? colors.roseBorder : '#FECACA',
+                    },
+                  ]}
                 >
-                  {refreshing ? (
-                    <ActivityIndicator size="small" color={colors.brand} />
+                  {deletingJob ? (
+                    <ActivityIndicator size="small" color={colors.rose} />
                   ) : (
-                    <Ionicons name="refresh" size={18} color={colors.textSecondary} />
+                    <Ionicons name="trash-outline" size={17} color={colors.rose} />
                   )}
                 </TouchableOpacity>
-                {isAdminOrCA && (
-                  <TouchableOpacity
-                    onPress={handleDeleteJob}
-                    disabled={deletingJob}
-                    style={[styles.backBtn, { backgroundColor: colors.roseBg, borderColor: colors.roseBorder }]}
-                  >
-                    {deletingJob ? (
-                      <ActivityIndicator size="small" color={colors.rose} />
-                    ) : (
-                      <Ionicons name="trash-outline" size={17} color={colors.rose} />
-                    )}
-                  </TouchableOpacity>
-                )}
-              </View>
+              )}
             </View>
+          </View>
 
-            <View style={styles.headerMetaRow}>
-              <View style={[styles.codeBadge, { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder }]}>
-                <Text style={[styles.codeText, { color: colors.brandText }]}>{job.jobCode}</Text>
-              </View>
-              <StatusBadge label={live.label} tone={live.tone} showDot compact />
-              <StatusBadge
-                label={normalizeJobType(job.jobType)}
-                tone={
-                  normalizeJobType(job.jobType) === 'In House'
-                    ? 'purple'
-                    : normalizeJobType(job.jobType) === 'Outhouse'
-                    ? 'amber'
-                    : 'slate'
-                }
-                compact
-              />
-              {!!job.period && <StatusBadge label={job.period} tone="indigo" compact />}
+          <View style={styles.headerMetaRow}>
+            <View style={[styles.codeBadge, { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder }]}>
+              <Text style={[styles.codeText, { color: colors.brandText }]}>{job.jobCode}</Text>
             </View>
+            <StatusBadge label={live.label} tone={live.tone} showDot compact />
+            <StatusBadge
+              label={normalizeJobType(job.jobType)}
+              tone={
+                normalizeJobType(job.jobType) === 'In House'
+                  ? 'purple'
+                  : normalizeJobType(job.jobType) === 'Outhouse'
+                  ? 'amber'
+                  : 'slate'
+              }
+              compact
+            />
+            {!!job.period && <StatusBadge label={job.period} tone="indigo" compact />}
+          </View>
 
-            {/* Segmented Tab Bar */}
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.tabBar}
-            >
-              {tabs.map((tab) => {
-                const active = activeTab === tab.key;
-                return (
+          {/* Underline Tab Bar */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.tabBar}
+          >
+            {tabs.map((tab, tIdx) => {
+              const active = activeTab === tab.key;
+              return (
+                <React.Fragment key={tab.key}>
                   <TouchableOpacity
-                    key={tab.key}
                     onPress={() => setActiveTab(tab.key)}
                     style={[
                       styles.tabBtn,
                       {
-                        backgroundColor: active ? colors.brand : colors.card,
-                        borderColor: active ? colors.brand : colors.border,
+                        borderBottomColor: active ? colors.brand : 'transparent',
                       },
                     ]}
                   >
                     <Ionicons
                       name={tab.icon}
-                      size={14}
-                      color={active ? '#FFFFFF' : colors.textSecondary}
+                      size={15}
+                      color={active ? colors.brand : colors.textSecondary}
                     />
-                    <Text style={[styles.tabText, { color: active ? '#FFFFFF' : colors.textSecondary }]}>
+                    <Text
+                      style={[
+                        styles.tabText,
+                        {
+                          color: active ? colors.brand : colors.textSecondary,
+                          fontWeight: active ? '700' : '600',
+                        },
+                      ]}
+                    >
                       {tab.label}
                     </Text>
                     {tab.count !== null && (
                       <View
                         style={[
                           styles.tabCount,
-                          { backgroundColor: active ? 'rgba(255,255,255,0.22)' : colors.cardSecondary },
+                          {
+                            backgroundColor: active
+                              ? colors.brandSoft
+                              : isDark
+                              ? colors.cardSecondary
+                              : '#EEF2F7',
+                          },
                         ]}
                       >
                         <Text
                           style={[
                             styles.tabCountText,
-                            { color: active ? '#FFFFFF' : colors.textSecondary },
+                            { color: active ? colors.brand : colors.textSecondary },
                           ]}
                         >
                           {tab.count}
@@ -502,171 +610,339 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
                       </View>
                     )}
                   </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          </SafeAreaView>
-        </ImageBackground>
+                  {tIdx < tabs.length - 1 && (
+                    <View style={[styles.tabDivider, { backgroundColor: colors.border }]} />
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </ScrollView>
+        </SafeAreaView>
       </View>
 
       {/* Body */}
-      <ScreenBackground>
+      <View style={[styles.flex, { backgroundColor: pageBg }]}>
         <ScrollView contentContainerStyle={styles.body}>
         {activeTab === 'overview' && (
-          <View style={styles.sectionGap}>
-            {/* Client Details Card */}
-            <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <View style={styles.sectionTitleRow}>
-                <View style={[styles.sectionIconBox, { backgroundColor: colors.brandSoft }]}>
-                  <Ionicons name="business-outline" size={13} color={colors.brand} />
-                </View>
-                <Text style={[styles.sectionHeading, { color: colors.textMuted }]}>
-                  CLIENT DETAILS
+          <View>
+            {/* Pause / Hold Banner (visible to both Admin & Employee) */}
+            {(job.status === 'Paused' || job.isWorkPushed) && !!job.workPushReason && (
+              <View
+                style={[
+                  styles.infoBanner,
+                  {
+                    backgroundColor: colors.amberBg,
+                    borderColor: colors.amberBorder,
+                    marginTop: 12,
+                    marginBottom: 4,
+                  },
+                ]}
+              >
+                <Text style={[styles.infoBannerTitle, { color: colors.amber }]}>
+                  Job Paused / On Hold
+                </Text>
+                <Text style={[styles.infoBannerSub, { color: colors.textSecondary }]}>
+                  Reason: {job.workPushReason}
                 </Text>
               </View>
-              <View style={styles.grid2}>
-                <View style={[styles.miniCell, { backgroundColor: colors.bg }]}>
-                  <Text style={[styles.miniLabel, { color: colors.textMuted }]}>Company Name</Text>
-                  <Text style={[styles.miniValue, { color: colors.textPrimary }]}>{companyName}</Text>
-                </View>
-                <View style={[styles.miniCell, { backgroundColor: colors.bg }]}>
-                  <Text style={[styles.miniLabel, { color: colors.textMuted }]}>Client Name</Text>
-                  <Text style={[styles.miniValue, { color: colors.textPrimary }]}>
-                    {job.clientId?.name || companyName}
-                  </Text>
-                </View>
-                <View style={[styles.miniCellFull, { backgroundColor: colors.bg }]}>
-                  <Text style={[styles.miniLabel, { color: colors.textMuted }]}>Contact Info</Text>
-                  {clientMobile || clientEmail ? (
-                    <View style={styles.contactStack}>
-                      {!!clientMobile && (
+            )}
+
+            {/* Employee Work Status Controls (Accept / Start / Change Status) */}
+            {!isAdminOrCA &&
+              myAssignment &&
+              !isMyDocOnly &&
+              job.status !== 'Completed' &&
+              myWorkStatus !== 'Submitted' && (
+                <View style={styles.empStatusControlBar}>
+                  {myAccStatus === 'Pending' ? (
+                    <View style={styles.empStatusInner}>
+                      <View style={styles.empStatusBtns}>
                         <TouchableOpacity
-                          activeOpacity={0.7}
-                          accessibilityRole="link"
-                          onPress={() =>
-                            openContactApp(
-                              `tel:${clientMobile.replace(/[^\d+]/g, '') || clientMobile.trim()}`,
-                              'Phone'
-                            )
-                          }
+                          disabled={respondingInvite}
+                          onPress={handleEmployeeAccept}
+                          style={[styles.empStartBtn, { backgroundColor: '#059669' }]}
+                        >
+                          {respondingInvite ? (
+                            <ActivityIndicator size="small" color="#FFFFFF" />
+                          ) : (
+                            <>
+                              <Ionicons name="checkmark-circle-outline" size={16} color="#FFFFFF" />
+                              <Text style={styles.empStartBtnText}>Accept Job</Text>
+                            </>
+                          )}
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          disabled={respondingInvite}
+                          onPress={() => setRejectOpen((v) => !v)}
                           style={[
-                            styles.contactLinkRow,
-                            { backgroundColor: colors.card, borderColor: colors.border },
+                            styles.empStatusSecondaryBtn,
+                            { backgroundColor: colors.roseBg, borderColor: colors.roseBorder },
                           ]}
                         >
-                          <Ionicons name="call-outline" size={14} color={colors.brand} />
-                          <Text
-                            numberOfLines={1}
-                            style={[styles.contactValue, { color: colors.brandText }]}
-                          >
-                            {clientMobile}
+                          <Ionicons name="close-circle-outline" size={16} color={colors.rose} />
+                          <Text style={[styles.empStatusSecondaryText, { color: colors.rose }]}>
+                            Reject
                           </Text>
-                          <Ionicons name="open-outline" size={12} color={colors.textMuted} />
                         </TouchableOpacity>
-                      )}
-                      {!!clientEmail && (
-                        <TouchableOpacity
-                          activeOpacity={0.7}
-                          accessibilityRole="link"
-                          onPress={() =>
-                            openContactApp(`mailto:${clientEmail.trim()}`, 'Email')
-                          }
+                      </View>
+                      {rejectOpen && (
+                        <View
                           style={[
-                            styles.contactLinkRow,
-                            { backgroundColor: colors.card, borderColor: colors.border },
+                            styles.revokeBox,
+                            { backgroundColor: colors.roseBg, borderColor: colors.roseBorder },
                           ]}
                         >
-                          <Ionicons name="mail-outline" size={14} color={colors.brand} />
-                          <Text
-                            numberOfLines={1}
-                            adjustsFontSizeToFit
-                            minimumFontScale={0.75}
-                            style={[styles.contactValue, { color: colors.brandText }]}
-                          >
-                            {clientEmail}
-                          </Text>
-                          <Ionicons name="open-outline" size={12} color={colors.textMuted} />
-                        </TouchableOpacity>
+                          <TextInput
+                            value={rejectReason}
+                            onChangeText={setRejectReason}
+                            placeholder="Reason for rejecting (min 3 chars)..."
+                            placeholderTextColor={colors.textMuted}
+                            style={[
+                              styles.revokeInput,
+                              {
+                                backgroundColor: pageBg,
+                                borderColor: colors.roseBorder,
+                                color: colors.textPrimary,
+                              },
+                            ]}
+                          />
+                          <View style={styles.revokeBtnsRow}>
+                            <TouchableOpacity
+                              onPress={() => {
+                                setRejectOpen(false);
+                                setRejectReason('');
+                              }}
+                              style={[
+                                styles.revokeCancelBtn,
+                                { backgroundColor: pageBg, borderColor: colors.border },
+                              ]}
+                            >
+                              <Text style={[styles.revokeCancelText, { color: colors.textSecondary }]}>
+                                Cancel
+                              </Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              disabled={respondingInvite}
+                              onPress={handleEmployeeReject}
+                              style={[styles.revokeConfirmBtn, { backgroundColor: '#E11D48' }]}
+                            >
+                              <Text style={styles.revokeConfirmText}>Confirm Reject</Text>
+                            </TouchableOpacity>
+                          </View>
+                        </View>
                       )}
                     </View>
-                  ) : (
-                    <Text style={[styles.miniValue, { color: colors.textPrimary }]}>-</Text>
-                  )}
+                  ) : myAccStatus === 'Accepted' ? (
+                    <View style={styles.empStatusBtns}>
+                      {(myWorkStatus === 'Not Started' || isPausedJob) && (
+                        <TouchableOpacity
+                          disabled={startingWork}
+                          onPress={handleEmployeeQuickStartOrResume}
+                          style={[styles.empStartBtn, { backgroundColor: colors.brand }]}
+                        >
+                          {startingWork ? (
+                            <ActivityIndicator size="small" color="#FFFFFF" />
+                          ) : (
+                            <>
+                              <Ionicons name="play" size={15} color="#FFFFFF" />
+                              <Text style={styles.empStartBtnText}>
+                                {isPausedJob ? 'Resume Work' : 'Start Work'}
+                              </Text>
+                            </>
+                          )}
+                        </TouchableOpacity>
+                      )}
+                      <TouchableOpacity
+                        onPress={() => setStatusModalOpen(true)}
+                        style={[
+                          styles.empStatusSecondaryBtn,
+                          {
+                            backgroundColor: colors.brandSoft,
+                            borderColor: colors.brandBorder,
+                            flex: myWorkStatus === 'Not Started' || isPausedJob ? undefined : 1,
+                          },
+                        ]}
+                      >
+                        <Ionicons name="swap-horizontal-outline" size={16} color={colors.brand} />
+                        <Text style={[styles.empStatusSecondaryText, { color: colors.brandText }]}>
+                          Change Status
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  ) : null}
+                  <View style={[styles.hairline, { backgroundColor: colors.border, marginTop: 12 }]} />
                 </View>
-              </View>
-            </View>
+              )}
 
-            {/* Quick Summary Tiles (Jump to Tabs) */}
-            <View style={styles.quickGrid}>
+            {/* Contact Rows (Flat, hairline-divided) */}
+            {clientMobile || clientEmail ? (
+              <View>
+                {!!clientMobile && (
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    accessibilityRole="link"
+                    onPress={() =>
+                      openContactApp(
+                        `tel:${clientMobile.replace(/[^\d+]/g, '') || clientMobile.trim()}`,
+                        'Phone'
+                      )
+                    }
+                    style={styles.contactFlatRow}
+                  >
+                    <Ionicons name="call-outline" size={18} color={colors.brand} />
+                    <Text numberOfLines={1} style={[styles.contactFlatValue, { color: colors.textPrimary }]}>
+                      {clientMobile}
+                    </Text>
+                    <Ionicons name="open-outline" size={16} color={colors.textMuted} />
+                  </TouchableOpacity>
+                )}
+                {!!clientMobile && !!clientEmail && (
+                  <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+                )}
+                {!!clientEmail && (
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    accessibilityRole="link"
+                    onPress={() => openContactApp(`mailto:${clientEmail.trim()}`, 'Email')}
+                    style={styles.contactFlatRow}
+                  >
+                    <Ionicons name="mail-outline" size={18} color={colors.brand} />
+                    <Text
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.75}
+                      style={[styles.contactFlatValue, { color: colors.textPrimary }]}
+                    >
+                      {clientEmail}
+                    </Text>
+                    <Ionicons name="open-outline" size={16} color={colors.textMuted} />
+                  </TouchableOpacity>
+                )}
+              </View>
+            ) : (
+              <View style={styles.contactFlatRow}>
+                <Ionicons name="person-outline" size={18} color={colors.textMuted} />
+                <Text style={[styles.contactFlatValue, { color: colors.textMuted }]}>
+                  {job.clientId?.name || 'No contact details added.'}
+                </Text>
+              </View>
+            )}
+
+            <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+
+            {/* Flat 3-Column KPI Strip */}
+            <View style={styles.quickStrip}>
               <TouchableOpacity
                 onPress={() => setActiveTab('dates')}
-                style={[styles.quickTile, { backgroundColor: colors.card, borderColor: colors.border }]}
+                style={[styles.quickStripCol, styles.quickStripDivider, { borderRightColor: colors.border }]}
               >
                 <Ionicons name="calendar-outline" size={18} color={colors.brand} />
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.quickTileVal, { color: colors.textPrimary }]}>
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
+                  style={[styles.quickTileVal, { color: colors.textPrimary }]}
+                >
                   {primaryDue ? formatDate(primaryDue) : 'Dates'}
                 </Text>
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={[styles.quickTileSub, { color: colors.textMuted }]}>
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
+                  style={[styles.quickTileSub, { color: colors.textMuted }]}
+                >
                   Due Date
                 </Text>
               </TouchableOpacity>
 
               <TouchableOpacity
                 onPress={() => setActiveTab('docs')}
-                style={[styles.quickTile, { backgroundColor: colors.card, borderColor: colors.border }]}
+                style={[styles.quickStripCol, styles.quickStripDivider, { borderRightColor: colors.border }]}
               >
-                <Ionicons name="document-text-outline" size={18} color={colors.indigo} />
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.quickTileVal, { color: colors.textPrimary }]}>
+                <Ionicons name="document-text-outline" size={18} color={colors.brand} />
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
+                  style={[styles.quickTileVal, { color: colors.textPrimary }]}
+                >
                   {totalDocsCount} {totalDocsCount === 1 ? 'Doc' : 'Docs'}
                 </Text>
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={[styles.quickTileSub, { color: colors.textMuted }]}>
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
+                  style={[styles.quickTileSub, { color: colors.textMuted }]}
+                >
                   Documents
                 </Text>
               </TouchableOpacity>
 
-              <TouchableOpacity
-                onPress={() => setActiveTab('team')}
-                style={[styles.quickTile, { backgroundColor: colors.card, borderColor: colors.border }]}
-              >
-                <Ionicons name="people-outline" size={18} color={colors.amber} />
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.quickTileVal, { color: colors.textPrimary }]}>
+              <TouchableOpacity onPress={() => setActiveTab('team')} style={styles.quickStripCol}>
+                <Ionicons name="people-outline" size={18} color={colors.brand} />
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
+                  style={[styles.quickTileVal, { color: colors.textPrimary }]}
+                >
                   {activeEmployees.length} · {activeTransfers.length}x
                 </Text>
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={[styles.quickTileSub, { color: colors.textMuted }]}>
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
+                  style={[styles.quickTileSub, { color: colors.textMuted }]}
+                >
                   Team &amp; Transfers
                 </Text>
               </TouchableOpacity>
             </View>
 
-            {/* Works & Tax */}
-            <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <View style={styles.sectionTitleRow}>
-                <View style={[styles.sectionIconBox, { backgroundColor: colors.indigoBg }]}>
-                  <Ionicons name="briefcase-outline" size={13} color={colors.indigo} />
+            <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+
+            {/* Work & Tax Section (Card-free) */}
+            <View style={styles.flatSectionBlock}>
+              <View style={styles.rowBetween}>
+                <View style={styles.sectionTitleRow}>
+                  <View style={[styles.sectionIconSolid, { backgroundColor: colors.brand }]}>
+                    <Ionicons name="briefcase" size={15} color="#FFFFFF" />
+                  </View>
+                  <Text style={[styles.flatSectionTitle, { color: colors.textPrimary }]}>
+                    Work &amp; Tax ({activeWorks.length})
+                  </Text>
                 </View>
-                <Text style={[styles.sectionHeading, { color: colors.textMuted }]}>
-                  WORK &amp; TAX ({activeWorks.length})
-                </Text>
+                <TouchableOpacity onPress={() => setActiveTab('dates')}>
+                  <Text style={[styles.linkText, { color: colors.brand }]}>View All →</Text>
+                </TouchableOpacity>
               </View>
+
               {activeWorks.length > 0 ? (
-                activeWorks.map((w: any, wIdx: number) => {
-                  const tax = w?.taxId && typeof w.taxId === 'object' ? w.taxId : null;
-                  return (
-                    <View
-                      key={w?._id || wIdx}
-                      style={[styles.workItemRow, { backgroundColor: colors.bg, borderColor: colors.border }]}
-                    >
-                      <WorkPathBadge workName={w?.workName || 'Work'} variant="plain" />
-                      <View style={styles.chipsWrap}>
-                        {!!tax?.taxName && <StatusBadge label={tax.taxName} tone="blue" compact />}
-                        {!!tax?.applicableFinancialYear && (
-                          <StatusBadge label={`FY ${tax.applicableFinancialYear}`} tone="slate" compact />
-                        )}
-                        {!!w?.category && <StatusBadge label={w.category} tone="indigo" compact />}
+                <View style={styles.workStack}>
+                  {activeWorks.map((w: any, wIdx: number) => {
+                    const tax = w?.taxId && typeof w.taxId === 'object' ? w.taxId : null;
+                    return (
+                      <View
+                        key={w?._id || wIdx}
+                        style={[
+                          styles.workItemFlat,
+                          { backgroundColor: subtleBg, borderColor: subtleBorder },
+                        ]}
+                      >
+                        <Text style={[styles.workTitlePlain, { color: colors.textPrimary }]}>
+                          {w?.workName || 'Work'}
+                        </Text>
+                        <View style={styles.chipsWrap}>
+                          {!!tax?.taxName && <StatusBadge label={tax.taxName} tone="blue" compact />}
+                          {!!tax?.applicableFinancialYear && (
+                            <StatusBadge label={`FY ${tax.applicableFinancialYear}`} tone="slate" compact />
+                          )}
+                          {!!w?.category && <StatusBadge label={w.category} tone="indigo" compact />}
+                        </View>
                       </View>
-                    </View>
-                  );
-                })
+                    );
+                  })}
+                </View>
               ) : (
                 <Text style={[styles.emptySmall, { color: colors.textMuted }]}>
                   {job.jobTitle || 'No works linked.'}
@@ -674,15 +950,22 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
               )}
             </View>
 
-            {/* Assigned Team Preview */}
-            <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+
+            {/* Assigned Team Section (Card-free) */}
+            <View style={styles.flatSectionBlock}>
               <View style={styles.rowBetween}>
                 <View style={styles.sectionTitleRow}>
-                  <View style={[styles.sectionIconBox, { backgroundColor: colors.amberBg }]}>
-                    <Ionicons name="people-outline" size={13} color={colors.amber} />
+                  <View
+                    style={[
+                      styles.sectionIconSolid,
+                      { backgroundColor: isDark ? colors.amberBg : '#FFF4ED' },
+                    ]}
+                  >
+                    <Ionicons name="people-outline" size={16} color={colors.amber} />
                   </View>
-                  <Text style={[styles.sectionHeading, { color: colors.textMuted }]}>
-                    ASSIGNED TEAM ({activeEmployees.length})
+                  <Text style={[styles.flatSectionTitle, { color: colors.textPrimary }]}>
+                    Assigned Team ({activeEmployees.length})
                   </Text>
                 </View>
                 <TouchableOpacity onPress={() => setActiveTab('team')}>
@@ -691,8 +974,9 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
                   </Text>
                 </TouchableOpacity>
               </View>
+
               {activeEmployees.length === 0 ? (
-                <Text style={[styles.emptySmall, { color: colors.textMuted }]}>
+                <Text style={[styles.emptyFlatText, { color: colors.textMuted }]}>
                   No employees assigned yet.
                 </Text>
               ) : (
@@ -720,15 +1004,15 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
         )}
 
         {activeTab === 'dates' && (
-          <View style={styles.sectionGap}>
-            <View style={styles.kpiRow}>
-              <View style={[styles.kpiCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View>
+            <View style={styles.flatKpiStrip}>
+              <View style={[styles.quickStripCol, styles.quickStripDivider, { borderRightColor: colors.border }]}>
                 <Text style={[styles.kpiLabel, { color: colors.textMuted }]}>Work Given</Text>
                 <Text style={[styles.kpiValue, { color: colors.textPrimary }]}>
                   {formatDate(job.clientWorkMappingId?.workGivenDate)}
                 </Text>
               </View>
-              <View style={[styles.kpiCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <View style={styles.quickStripCol}>
                 <Text style={[styles.kpiLabel, { color: colors.textMuted }]}>Assigned On</Text>
                 <Text style={[styles.kpiValue, { color: colors.textPrimary }]}>
                   {formatDate(job.assignedAt)}
@@ -736,9 +1020,11 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
               </View>
             </View>
 
+            <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+
             <View
               style={[
-                styles.dueHero,
+                styles.dueHeroFlat,
                 { backgroundColor: colors.brandSoft, borderColor: colors.brandBorder },
               ]}
             >
@@ -753,6 +1039,8 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
               </View>
             </View>
 
+            <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+
             {activeWorks.length > 0 ? (
               activeWorks.map((w: any, idx: number) => {
                 const tax = w?.taxId && typeof w.taxId === 'object' ? w.taxId : null;
@@ -760,7 +1048,10 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
                 return (
                   <View
                     key={w?._id || idx}
-                    style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
+                    style={[
+                      styles.flatSectionBlock,
+                      idx > 0 && { borderTopWidth: 1, borderTopColor: colors.border },
+                    ]}
                   >
                     <View style={styles.cardHeaderRow}>
                       <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
@@ -782,7 +1073,7 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
                             key={pIdx}
                             style={[
                               styles.scheduleItem,
-                              { backgroundColor: colors.bg, borderColor: colors.border },
+                              { backgroundColor: subtleBg, borderColor: subtleBorder },
                             ]}
                           >
                             <Text style={[styles.schedulePeriod, { color: colors.textPrimary }]}>
@@ -808,7 +1099,7 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
                         ))}
                       </View>
                     ) : (
-                      <Text style={[styles.emptySmall, { color: colors.textMuted }]}>
+                      <Text style={[styles.emptyFlatText, { color: colors.textMuted }]}>
                         No Tax Calendar periods configured for this work.
                       </Text>
                     )}
@@ -816,11 +1107,9 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
                 );
               })
             ) : (
-              <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <Text style={[styles.emptySmall, { color: colors.textMuted }]}>
-                  No linked works or tax calendars found for this job.
-                </Text>
-              </View>
+              <Text style={[styles.emptyFlatText, { color: colors.textMuted }]}>
+                No linked works or tax calendars found for this job.
+              </Text>
             )}
           </View>
         )}
@@ -832,22 +1121,25 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
                 clientId={String(jobClientId)}
                 clientName={companyName}
                 requiredDocumentNames={activeDocs.map((d) => d.name)}
+                variant={isAdminOrCA ? 'cards' : 'split-table'}
+                onRequestDocs={!isAdminOrCA ? () => setMissingDocModalOpen(true) : undefined}
                 onDocumentsChanged={loadClientVaultDocs}
                 onOpenWhatsAppImport={(cId, preset) =>
                   onOpenWhatsAppImportForClient?.(cId, preset)
                 }
               />
             ) : activeDocs.length === 0 ? (
-              <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <Text style={[styles.emptySmall, { color: colors.textMuted }]}>
-                  No required documents linked to this job.
-                </Text>
-              </View>
+              <Text style={[styles.emptyFlatText, { color: colors.textMuted }]}>
+                No required documents linked to this job.
+              </Text>
             ) : (
               activeDocs.map((doc, idx) => (
                 <View
                   key={`${doc.name}-${idx}`}
-                  style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
+                  style={[
+                    styles.flatListRow,
+                    idx > 0 && { borderTopWidth: 1, borderTopColor: colors.border },
+                  ]}
                 >
                   <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
                     {idx + 1}. {doc.name}
@@ -1150,8 +1442,8 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
               })()}
 
             {activeEmployees.length === 0 ? (
-              <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <Text style={[styles.emptySmall, { color: colors.textMuted }]}>
+              <View style={styles.flatEmptyWrap}>
+                <Text style={[styles.emptyFlatText, { color: colors.textMuted }]}>
                   No employees assigned yet.
                 </Text>
                 {isAdminOrCA && job.status !== 'Completed' && !showAssignPanel && (
@@ -1194,10 +1486,10 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
                   <View
                     key={eid || idx}
                     style={[
-                      styles.card,
+                      styles.flatBlockItem,
                       {
-                        backgroundColor: colors.card,
-                        borderColor: isRevokeOpen ? colors.roseBorder : colors.border,
+                        backgroundColor: subtleBg,
+                        borderColor: isRevokeOpen ? colors.roseBorder : subtleBorder,
                       },
                     ]}
                   >
@@ -1532,20 +1824,23 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
               })
             )}
 
+            <View style={[styles.hairline, { backgroundColor: colors.border, marginTop: 8 }]} />
+
             <Text style={[styles.sectionHeading, { color: colors.textMuted, marginTop: 8 }]}>
               TRANSFER &amp; HANDOVER TRAIL ({activeTransfers.length})
             </Text>
             {activeTransfers.length === 0 ? (
-              <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <Text style={[styles.emptySmall, { color: colors.textMuted }]}>
-                  No transfers recorded for this job.
-                </Text>
-              </View>
+              <Text style={[styles.emptyFlatText, { color: colors.textMuted }]}>
+                No transfers recorded for this job.
+              </Text>
             ) : (
-              activeTransfers.map((log: any) => (
+              activeTransfers.map((log: any, lIdx: number) => (
                 <View
                   key={log._id}
-                  style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
+                  style={[
+                    styles.flatListRow,
+                    lIdx > 0 && { borderTopWidth: 1, borderTopColor: colors.border },
+                  ]}
                 >
                   <View style={styles.transferTrailRow}>
                     <StatusBadge
@@ -1586,16 +1881,17 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
               EMPLOYEE DAILY WORK UPDATES ({dailyLogs.length})
             </Text>
             {dailyLogs.length === 0 ? (
-              <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <Text style={[styles.emptySmall, { color: colors.textMuted }]}>
-                  No daily work updates logged for this job yet.
-                </Text>
-              </View>
+              <Text style={[styles.emptyFlatText, { color: colors.textMuted }]}>
+                No daily work updates logged for this job yet.
+              </Text>
             ) : (
-              dailyLogs.map((dl: any) => (
+              dailyLogs.map((dl: any, dlIdx: number) => (
                 <View
                   key={dl._id}
-                  style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
+                  style={[
+                    styles.flatListRow,
+                    dlIdx > 0 && { borderTopWidth: 1, borderTopColor: colors.border },
+                  ]}
                 >
                   <View style={styles.rowBetween}>
                     <View style={styles.chipsWrap}>
@@ -1629,15 +1925,15 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
         )}
 
         {activeTab === 'submission' && (
-          <View style={styles.sectionGap}>
-            <View style={styles.kpiRow}>
-              <View style={[styles.kpiCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View>
+            <View style={styles.flatKpiStrip}>
+              <View style={[styles.quickStripCol, styles.quickStripDivider, { borderRightColor: colors.border }]}>
                 <Text style={[styles.kpiLabel, { color: colors.textMuted }]}>Current Status</Text>
                 <View style={{ marginTop: 6 }}>
                   <StatusBadge label={job.status} tone={getJobStatusTone(job.status)} />
                 </View>
               </View>
-              <View style={[styles.kpiCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <View style={styles.quickStripCol}>
                 <Text style={[styles.kpiLabel, { color: colors.textMuted }]}>Priority</Text>
                 <Text style={[styles.kpiValue, { color: colors.textPrimary }]}>
                   {job.priority || 'Medium'}
@@ -1645,30 +1941,32 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
               </View>
             </View>
 
-            <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+
+            <View style={styles.flatSectionBlock}>
               <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
                 Submission &amp; Completion
               </Text>
               <View style={styles.grid2}>
-                <View style={[styles.miniCell, { backgroundColor: colors.bg }]}>
+                <View style={[styles.miniCell, { backgroundColor: subtleBg }]}>
                   <Text style={[styles.miniLabel, { color: colors.textMuted }]}>Submitted At</Text>
                   <Text style={[styles.miniValue, { color: colors.textPrimary }]}>
                     {formatDateTime(job.submittedAt)}
                   </Text>
                 </View>
-                <View style={[styles.miniCell, { backgroundColor: colors.bg }]}>
+                <View style={[styles.miniCell, { backgroundColor: subtleBg }]}>
                   <Text style={[styles.miniLabel, { color: colors.textMuted }]}>Completed At</Text>
                   <Text style={[styles.miniValue, { color: colors.textPrimary }]}>
                     {formatDateTime(job.completedAt)}
                   </Text>
                 </View>
-                <View style={[styles.miniCell, { backgroundColor: colors.bg }]}>
+                <View style={[styles.miniCell, { backgroundColor: subtleBg }]}>
                   <Text style={[styles.miniLabel, { color: colors.textMuted }]}>Submitted By</Text>
                   <Text style={[styles.miniValue, { color: colors.textPrimary }]}>
                     {job.submittedBy?.name || '-'}
                   </Text>
                 </View>
-                <View style={[styles.miniCell, { backgroundColor: colors.bg }]}>
+                <View style={[styles.miniCell, { backgroundColor: subtleBg }]}>
                   <Text style={[styles.miniLabel, { color: colors.textMuted }]}>Reviewed By</Text>
                   <Text style={[styles.miniValue, { color: colors.textPrimary }]}>
                     {job.reviewedBy?.name || '-'}
@@ -1688,71 +1986,77 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
             </View>
 
             {!!job.remarks && (
-              <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>Job Notes</Text>
-                <Text style={[styles.logSummary, { color: colors.textSecondary }]}>
-                  {job.remarks}
-                </Text>
-              </View>
+              <>
+                <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+                <View style={styles.flatSectionBlock}>
+                  <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>Job Notes</Text>
+                  <Text style={[styles.logSummary, { color: colors.textSecondary }]}>
+                    {job.remarks}
+                  </Text>
+                </View>
+              </>
             )}
 
             {Array.isArray(job.employeeAssignments) &&
               job.employeeAssignments.filter((a: any) => a.isActive !== false).length > 0 && (
-                <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                  <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
-                    Team Member Submission Status
-                  </Text>
-                  {job.employeeAssignments
-                    .filter((a: any) => a.isActive !== false)
-                    .map((a: any) => {
-                      const empLive = getEmployeeLiveStatus(a, true);
-                      const eid = String(a.employeeId?._id || a.employeeId);
-                      return (
-                        <View
-                          key={a._id}
-                          style={[styles.subRow, { backgroundColor: colors.bg, borderColor: colors.border }]}
-                        >
-                          <View style={styles.rowBetween}>
-                            <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
-                              {a.employeeId?.name || 'Employee'}
+                <>
+                  <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+                  <View style={styles.flatSectionBlock}>
+                    <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
+                      Team Member Submission Status
+                    </Text>
+                    {job.employeeAssignments
+                      .filter((a: any) => a.isActive !== false)
+                      .map((a: any) => {
+                        const empLive = getEmployeeLiveStatus(a, true);
+                        const eid = String(a.employeeId?._id || a.employeeId);
+                        return (
+                          <View
+                            key={a._id}
+                            style={[styles.subRow, { backgroundColor: subtleBg, borderColor: subtleBorder }]}
+                          >
+                            <View style={styles.rowBetween}>
+                              <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
+                                {a.employeeId?.name || 'Employee'}
+                              </Text>
+                              <StatusBadge label={empLive.label} tone={empLive.tone} compact />
+                            </View>
+                            <Text style={[styles.metaLine, { color: colors.textMuted }]}>
+                              {a.submittedAt
+                                ? `Submitted ${formatDateTime(a.submittedAt)}`
+                                : 'Not submitted yet'}
                             </Text>
-                            <StatusBadge label={empLive.label} tone={empLive.tone} compact />
+                            {isAdminOrCA &&
+                              a.workStatus === 'Submitted' &&
+                              job.status !== 'Completed' && (
+                                <TouchableOpacity
+                                  onPress={() =>
+                                    handleReopenEmployee(eid, a.employeeId?.name || 'Employee')
+                                  }
+                                  disabled={reopeningEmpId === eid}
+                                  style={[
+                                    styles.reopenBtn,
+                                    { backgroundColor: colors.amberBg, borderColor: colors.amberBorder },
+                                  ]}
+                                >
+                                  <Ionicons name="refresh" size={13} color={colors.amber} />
+                                  <Text style={[styles.reopenText, { color: colors.amber }]}>
+                                    {reopeningEmpId === eid ? 'Reopening...' : 'Reopen'}
+                                  </Text>
+                                </TouchableOpacity>
+                              )}
                           </View>
-                          <Text style={[styles.metaLine, { color: colors.textMuted }]}>
-                            {a.submittedAt
-                              ? `Submitted ${formatDateTime(a.submittedAt)}`
-                              : 'Not submitted yet'}
-                          </Text>
-                          {isAdminOrCA &&
-                            a.workStatus === 'Submitted' &&
-                            job.status !== 'Completed' && (
-                              <TouchableOpacity
-                                onPress={() =>
-                                  handleReopenEmployee(eid, a.employeeId?.name || 'Employee')
-                                }
-                                disabled={reopeningEmpId === eid}
-                                style={[
-                                  styles.reopenBtn,
-                                  { backgroundColor: colors.amberBg, borderColor: colors.amberBorder },
-                                ]}
-                              >
-                                <Ionicons name="refresh" size={13} color={colors.amber} />
-                                <Text style={[styles.reopenText, { color: colors.amber }]}>
-                                  {reopeningEmpId === eid ? 'Reopening...' : 'Reopen'}
-                                </Text>
-                              </TouchableOpacity>
-                            )}
-                        </View>
-                      );
-                    })}
-                </View>
+                        );
+                      })}
+                  </View>
+                </>
               )}
 
             {isAdminOrCA && job.status !== 'Completed' && (
               <View
                 style={[
-                  styles.card,
-                  { backgroundColor: colors.emeraldBg, borderColor: colors.emeraldBorder },
+                  styles.flatBlockItem,
+                  { backgroundColor: colors.emeraldBg, borderColor: colors.emeraldBorder, marginTop: 8 },
                 ]}
               >
                 <Text style={[styles.cardTitle, { color: colors.emerald }]}>
@@ -1812,7 +2116,7 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
           </View>
         )}
         </ScrollView>
-      </ScreenBackground>
+      </View>
 
       <TransferJobModal
         visible={transferOpen}
@@ -1829,6 +2133,22 @@ export const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
           await refreshJob();
         }}
       />
+
+      <MissingDocumentModal
+        visible={missingDocModalOpen}
+        onClose={() => setMissingDocModalOpen(false)}
+        job={job}
+        onCreated={refreshJob}
+      />
+
+      <EmployeeStatusModal
+        visible={statusModalOpen}
+        job={job}
+        myAssignment={myAssignment}
+        onClose={() => setStatusModalOpen(false)}
+        onUpdated={refreshJob}
+        onOpenMissingDoc={() => setMissingDocModalOpen(true)}
+      />
     </View>
   );
 };
@@ -1838,98 +2158,187 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   headerWrap: {
     borderBottomWidth: 1,
-    overflow: 'hidden',
   },
   header: {
-    paddingTop: 10,
-    paddingBottom: 10,
+    paddingTop: 8,
+    paddingBottom: 0,
     gap: 10,
   },
   headerTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     gap: 10,
   },
   backBtn: {
-    width: 36,
-    height: 36,
+    width: 38,
+    height: 38,
     borderRadius: 11,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerCenter: { flex: 1, gap: 2 },
-  headerRightBtns: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  headerRightBtns: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   headerMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'wrap',
-    paddingHorizontal: 14,
-    gap: 6,
+    paddingHorizontal: 16,
+    gap: 8,
   },
   codeBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 7,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
     borderWidth: 1,
   },
-  codeText: { fontSize: 11, fontWeight: '800' },
-  clientTitle: { fontSize: 17, fontWeight: '800', letterSpacing: -0.2 },
-  metaLine: { fontSize: 11.5 },
-  tabBar: { paddingHorizontal: 14, gap: 8 },
+  codeText: { fontSize: 11.5, fontWeight: '800' },
+  clientTitle: { fontSize: 18, fontWeight: '800', letterSpacing: -0.2 },
+  metaLine: { fontSize: 12 },
+  tabBar: {
+    paddingHorizontal: 14,
+    alignItems: 'center',
+  },
   tabBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingHorizontal: 11,
+    paddingVertical: 11,
+    borderBottomWidth: 2.5,
+  },
+  tabDivider: {
+    width: 1,
+    height: 16,
+  },
+  tabText: { fontSize: 13 },
+  tabCount: { paddingHorizontal: 7, paddingVertical: 1.5, borderRadius: 999 },
+  tabCountText: { fontSize: 11, fontWeight: '700' },
+  body: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 34 },
+  empStatusControlBar: { paddingTop: 12 },
+  empStatusInner: { gap: 10 },
+  empStatusBtns: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  empStartBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 11,
+  },
+  empStartBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  empStatusSecondaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
     borderRadius: 11,
     borderWidth: 1,
   },
-  tabText: { fontSize: 12, fontWeight: '700' },
-  tabCount: { paddingHorizontal: 6, paddingVertical: 1, borderRadius: 999 },
-  tabCountText: { fontSize: 10, fontWeight: '800' },
-  body: { padding: 14, paddingBottom: 34 },
-  sectionGap: { gap: 12 },
-  quickGrid: { flexDirection: 'row', gap: 8 },
-  quickTile: {
-    flex: 1,
-    borderRadius: 14,
-    borderWidth: 1,
-    paddingHorizontal: 6,
-    paddingVertical: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
+  empStatusSecondaryText: { fontSize: 13, fontWeight: '700' },
+  sectionGap: { gap: 12, paddingTop: 10 },
+  hairline: {
+    height: StyleSheet.hairlineWidth || 1,
+    width: '100%',
   },
-  quickTileVal: { fontSize: 12.5, fontWeight: '800', marginTop: 2, textAlign: 'center' },
-  quickTileSub: { fontSize: 10.5, fontWeight: '600', textAlign: 'center' },
-  workItemRow: {
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 11,
-    gap: 7,
-  },
-  linkText: { fontSize: 12, fontWeight: '700' },
-  kpiRow: { flexDirection: 'row', gap: 10 },
-  kpiCard: {
-    flex: 1,
-    borderRadius: 15,
-    borderWidth: 1,
-    padding: 13,
-    gap: 4,
-  },
-  kpiLabel: { fontSize: 11, fontWeight: '700', textTransform: 'uppercase' },
-  kpiValue: { fontSize: 15, fontWeight: '800', marginTop: 2 },
-  dueHero: {
+  contactFlatRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 14,
+    paddingVertical: 13,
   },
+  contactFlatValue: {
+    flex: 1,
+    fontSize: 14.5,
+    fontWeight: '600',
+  },
+  quickStrip: {
+    flexDirection: 'row',
+    paddingVertical: 14,
+  },
+  flatKpiStrip: {
+    flexDirection: 'row',
+    paddingVertical: 14,
+  },
+  quickStripCol: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+    gap: 4,
+  },
+  quickStripDivider: {
+    borderRightWidth: 1,
+  },
+  quickTileVal: { fontSize: 13.5, fontWeight: '800', marginTop: 2, textAlign: 'center' },
+  quickTileSub: { fontSize: 11, fontWeight: '500', textAlign: 'center' },
+  flatSectionBlock: {
+    paddingVertical: 16,
+    gap: 12,
+  },
+  flatSectionTitle: {
+    fontSize: 15.5,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+  },
+  sectionIconSolid: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  workStack: {
+    gap: 10,
+  },
+  workItemFlat: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    gap: 9,
+  },
+  workTitlePlain: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  flatListRow: {
+    paddingVertical: 13,
+    gap: 5,
+  },
+  flatBlockItem: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 13,
+    gap: 9,
+  },
+  flatEmptyWrap: {
+    paddingVertical: 16,
+    alignItems: 'center',
+    gap: 10,
+  },
+  emptyFlatText: {
+    fontSize: 13.5,
+    textAlign: 'center',
+    paddingVertical: 10,
+  },
+  dueHeroFlat: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 13,
+    marginVertical: 14,
+  },
+  linkText: { fontSize: 13, fontWeight: '700' },
+  kpiLabel: { fontSize: 11, fontWeight: '700', textTransform: 'uppercase' },
+  kpiValue: { fontSize: 15, fontWeight: '800', marginTop: 2 },
   dueHeroIcon: {
     width: 40,
     height: 40,
@@ -1938,23 +2347,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   dueHeroVal: { fontSize: 16.5, fontWeight: '800', marginTop: 2 },
-  card: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 14,
-    gap: 9,
-  },
   sectionTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-  },
-  sectionIconBox: {
-    width: 24,
-    height: 24,
-    borderRadius: 7,
-    alignItems: 'center',
-    justifyContent: 'center',
+    gap: 9,
   },
   cardHeaderRow: { gap: 6 },
   cardTitle: { fontSize: 14, fontWeight: '700' },
