@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
-import { BottomTabBar, createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
@@ -164,22 +164,6 @@ export const AppNavigator: React.FC = () => {
         <StatusBar style={isDark ? 'light' : 'dark'} />
         <Tab.Navigator
           initialRouteName={initialRoute}
-          tabBar={(props) => (
-            <View style={{ backgroundColor: colors.cardSolid }}>
-              <BottomTabBar {...props} />
-              <View
-                style={[
-                  styles.brandFooterBar,
-                  {
-                    backgroundColor: isDark ? '#0B1730' : '#0E244D',
-                    paddingBottom: Math.max(insets.bottom, 6),
-                  },
-                ]}
-              >
-                <Text style={styles.brandFooterText}>Build Trust. Ensure Compliance.</Text>
-              </View>
-            </View>
-          )}
           screenOptions={({ route }) => ({
             headerShown: false,
             tabBarActiveTintColor: isDark ? '#60A5FA' : '#0F2952',
@@ -187,20 +171,22 @@ export const AppNavigator: React.FC = () => {
             tabBarStyle: {
               backgroundColor: colors.cardSolid,
               borderTopColor: colors.border,
-              height: 58,
-              paddingBottom: 6,
-              paddingTop: 6,
+              height: 46 + Math.max(insets.bottom, 4),
+              paddingBottom: Math.max(insets.bottom, 4),
+              paddingTop: 4,
             },
             tabBarLabelStyle: {
-              fontSize: 11.5,
+              fontSize: 10,
               fontWeight: '700',
+              marginTop: -2,
             },
-            tabBarIcon: ({ focused, color, size }) => {
+            tabBarIcon: ({ focused, color }) => {
+              const iconSize = 19;
               if (route.name === 'JobView' || route.name === 'MyJobs') {
                 return (
                   <Ionicons
                     name={focused ? 'briefcase' : 'briefcase-outline'}
-                    size={size}
+                    size={iconSize}
                     color={color}
                   />
                 );
@@ -209,7 +195,7 @@ export const AppNavigator: React.FC = () => {
                 return (
                   <Ionicons
                     name={focused ? 'layers' : 'layers-outline'}
-                    size={size}
+                    size={iconSize}
                     color={color}
                   />
                 );
@@ -218,7 +204,7 @@ export const AppNavigator: React.FC = () => {
                 return (
                   <Ionicons
                     name={focused ? 'clipboard' : 'clipboard-outline'}
-                    size={size}
+                    size={iconSize}
                     color={color}
                   />
                 );
@@ -227,7 +213,7 @@ export const AppNavigator: React.FC = () => {
                 return (
                   <Ionicons
                     name={focused ? 'settings' : 'settings-outline'}
-                    size={size}
+                    size={iconSize}
                     color={color}
                   />
                 );
@@ -235,7 +221,7 @@ export const AppNavigator: React.FC = () => {
               return (
                 <Ionicons
                   name={focused ? 'folder-open' : 'folder-open-outline'}
-                  size={size}
+                  size={iconSize}
                   color={color}
                 />
               );
@@ -299,20 +285,5 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  brandFooterBar: {
-    borderTopWidth: 1.5,
-    borderTopColor: '#D4AF37',
-    paddingTop: 5,
-    paddingHorizontal: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  brandFooterText: {
-    color: 'rgba(226, 232, 240, 0.88)',
-    fontSize: 11,
-    fontStyle: 'italic',
-    fontWeight: '600',
-    letterSpacing: 0.3,
   },
 });

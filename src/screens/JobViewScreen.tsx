@@ -24,6 +24,7 @@ import { EmployeeItem, isAdminRole, normalizeJobType } from '../types';
 import { getJobEmployees, getJobWorks } from '../utils/jobHelpers';
 import { getJobLiveStatus, getToneColors } from '../utils/jobStatusHelper';
 import { FilterPickerModal, PickerOption } from '../components/common/FilterPickerModal';
+import { StatusBadge } from '../components/common/StatusBadge';
 import { AddNewJobModal } from '../components/jobs/AddNewJobModal';
 
 const CA_EMBLEM = require('../../assets/ca-emblem.png');
@@ -361,14 +362,14 @@ export const JobViewScreen: React.FC = () => {
         onPress={() => navigation.navigate('JobDetails', { job, allEmployees })}
         style={[
           styles.jobRow,
-          {
-            borderColor: isDark ? colors.border : '#D5E2F6',
+          !isLast && {
+            borderBottomWidth: 1,
+            borderBottomColor: isDark ? colors.border : '#D5E2F6',
           },
-          !isLast && styles.jobRowGap,
         ]}
       >
         <View style={[styles.avatarCircle, { backgroundColor: avatarTheme.bg }]}>
-          <Ionicons name="business" size={21} color={avatarTheme.icon} />
+          <Ionicons name="business" size={20} color={avatarTheme.icon} />
         </View>
 
         <View style={styles.rowBody}>
@@ -398,12 +399,7 @@ export const JobViewScreen: React.FC = () => {
             </View>
 
             <View style={styles.rowRightCol}>
-              <View style={styles.statusInline}>
-                <View style={[styles.statusDot, { backgroundColor: statusColors.dot }]} />
-                <Text numberOfLines={1} style={[styles.statusText, { color: colors.textSecondary }]}>
-                  {liveStatus.label}
-                </Text>
-              </View>
+              <StatusBadge label={liveStatus.label} tone={liveStatus.tone} showDot compact />
 
               {(canQuickAssign || transfersCount > 0) && (
                 <View style={styles.rowActionsLine}>
@@ -1247,19 +1243,14 @@ const styles = StyleSheet.create({
   jobRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 10,
+    paddingVertical: 13,
+    paddingHorizontal: 4,
     gap: 11,
-    borderWidth: 1,
-    borderRadius: 14,
-  },
-  jobRowGap: {
-    marginBottom: 8,
   },
   avatarCircle: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
